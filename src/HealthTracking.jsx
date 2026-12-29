@@ -1,3 +1,4 @@
+import Art from './components/Art'
 import { useState } from 'react'
 import {
   BODY_COMPOSITION_METRICS,
@@ -522,7 +523,7 @@ function BodyCompositionSection({ days, onDelete, onSave }) {
   return (
     <section className="health-section body-composition-section">
       <div className="section-heading">
-        <div><p className="eyebrow">Longitudinal</p><h2>Body composition</h2><p className="quiet">Fat mass and lean mass sit alongside weight—not beneath it.</p></div>
+        <div><p className="eyebrow">Longitudinal</p><h2><Art name="scales"/>Body composition</h2><p className="quiet">Fat mass and lean mass sit alongside weight—not beneath it.</p></div>
       </div>
       <div className="composition-headline-grid">
         {BODY_COMPOSITION_METRICS.slice(0, 4).map((item) => (
@@ -702,7 +703,7 @@ function HealthCheckpointsSection({ days, definitions, onDelete, onSave }) {
 
   return (
     <section className="health-section checkpoints-section">
-      <div className="section-heading"><div><p className="eyebrow">Low-frequency records</p><h2>Health Checkpoints</h2><p className="quiet">Build only the fields you actually use, then reuse them next time.</p></div></div>
+      <div className="section-heading"><div><p className="eyebrow">Low-frequency records</p><h2><Art name="health"/>Health Checkpoints</h2><p className="quiet">Build only the fields you actually use, then reuse them next time.</p></div></div>
       <CheckpointForm definitions={definitions} onSave={onSave} />
       {series.length > 0 && (
         <div className="checkpoint-comparison">

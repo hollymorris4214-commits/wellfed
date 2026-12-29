@@ -1,0 +1,79 @@
+.day-progress small {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted);
+  font: 0.8rem 'Segoe UI', sans-serif;
+}
+.day-heading .day-progress {
+  background: transparent;
+  border: 0;
+  padding: 4px;
+  flex: none;
+  width: clamp(115px, 16vw, 182px);
+  color: var(--ink);
+  font:
+    italic 1rem Georgia,
+    serif;
+}
+.day-heading .day-progress:hover {
+  background: transparent;
+  color: var(--berry);
+}
+.day-progress span {
+  text-decoration: underline;
+  text-decoration-color: var(--sage);
+  text-underline-offset: 4px;
+}
+.day-progress .paint {
+  display: block;
+  width: 100%;
+  margin: 0 auto 6px;
+}
+.goal-close {
+  float: right;
+}
+.goal-dialog h2 {
+  font:
+    normal 2rem Georgia,
+    serif;
+}
+.goal-line {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 5px;
+  margin: 15px 0;
+}
+.goal-line progress {
+  width: 100%;
+  height: 12px;
+  accent-color: var(--sage);
+}
+.goal-dialog p {
+  margin: 12px 0;
+  font-size: 0.92rem;
+}
+.small-tree {
+  display: none;
+}
+@media (max-width: 850px) {
+  .fieldbook-home .day-heading-mark {
+    display: none;
+  }
+  .small-tree {
+    display: inline-block;
+  }
+  .day-heading .day-progress {
+    width: clamp(92px, 28vw, 148px);
+    font-size: 0.85rem;
+    padding: 0;
+  }
+  .fieldbook-home .day-heading {
+    gap: 8px;
+  }
+}
+@media (max-width: 430px) {
+  .fieldbook-home .day-heading h2 {
+    font-size: clamp(1.8rem, 9vw, 2.45rem);
+  }
+}

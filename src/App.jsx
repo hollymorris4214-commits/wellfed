@@ -1,7 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import './App.css'
-import coffeeIconUrl from './assets/transparent_coffee_icon.svg'
+import './fieldbook.css'
+import WellnessHome, { DayMark } from './components/WellnessHome'
+import QuickEntry from './components/QuickEntry'
+import Dialog from './components/Dialog'
+import TrendsOverview from './components/TrendsOverview'
+import { createWellFedPersistence } from './utils/persistence'
+import { buildAnalysisBundle, buildWellnessInsight } from './utils/analysis'
+import Art from './components/Art'
+import { cycleHistory } from './utils/cycle'
+import './cycle.css'
+import './illustrations.css'
+import Portraits, { ProfilePicker } from './components/Portraits'
+import { ukSeason } from './utils/portraits'
 import {
   HealthView,
   MovementRecoveryPanel,
@@ -71,9 +82,8 @@ import {
   loadRestoreSafetyBackup,
   loadSettings,
   normalizeBackup,
-  saveDays,
+  normalizeSettings,
   saveRestoreSafetyBackup,
-  saveSettings,
 } from './utils/storage'
 import {
   buildTemplatePrompt,
@@ -91,13 +101,10 @@ import {
 } from './utils/reports'
 
 const TABS = [
-  'dashboard',
-  'today',
-  'week',
-  'month',
-  'health',
-  'pantry',
-  'settings',
+  { id: 'dashboard', label: 'Today' },
+  { id: 'week', label: 'Trends' },
+  { id: 'pantry', label: 'Pantry' },
+  { id: 'settings', label: 'More' },
 ]
 const MONTH_NAMES = Array.from({ length: 12 }, (_, index) =>
   new Intl.DateTimeFormat('en-AU', { month: 'long' }).format(
@@ -148,9 +155,9 @@ const BREAKDOWN_NUTRIENT_IDS = new Set([
   'nonhemeIronMg',
 ])
 
-const initialiseApp = () => {
-  let settings = loadSettings()
-  const loadedDays = loadDays()
+const initialiseApp = (profile) => {
+  let settings = profile === 'original' ? loadSettings() : normalizeSettings()
+  const loadedDays = profile === 'original' ? loadDays() : {}
   const archived = archiveStaleDays(loadedDays)
   const current = todayKey()
   const nextDays = {
@@ -222,6 +229,7 @@ const formatBackupTime = (timestamp) => {
 }
 
 const formatAmount = (value, digits = 0) => {
+  if (value === null || value === undefined || value === '') return '—'
   const number = Number(value) || 0
   return new Intl.NumberFormat('en-AU', {
     maximumFractionDigits: digits,
@@ -340,7 +348,8 @@ const buildColaStretch = (days, dateKey, settings) => {
   const loggedDates = Object.values(days)
     .filter((day) => day?.date && dayHasFoodEntries(day))
     .filter(
-      (day) => parseDateKey(day.date).getTime() <= parseDateKey(dateKey).getTime(),
+      (day) =>
+        parseDateKey(day.date).getTime() <= parseDateKey(dateKey).getTime(),
     )
     .sort((a, b) => a.date.localeCompare(b.date))
 
@@ -368,7 +377,9 @@ const buildColaStretch = (days, dateKey, settings) => {
 }
 
 const sortEvents = (events) =>
-  [...events].sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`))
+  [...events].sort((a, b) =>
+    `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`),
+  )
 
 const sortDoses = (events) =>
   [...events].sort((a, b) =>
@@ -455,22 +466,25 @@ const pantryKeyForEvent = (event, nutrients) =>
     type: normalizePantryText(event.type || 'meal'),
     name: normalizePantryText(event.name),
     plantFoods: normalizePantryPlants(event.plantFoods),
-    plantServings: Number(event.plantServings) || 0,
-    caffeineMg: Number(event.caffeineMg) || 0,
-    alcoholUnits: Number(event.alcoholUnits) || 0,
+    plantServings: event.plantServings ?? null,
+    caffeineMg: event.caffeineMg ?? null,
+    alcoholUnits: event.alcoholUnits ?? null,
     nutrients: nutrients.map((nutrient) => [
       nutrient.id,
-      Number(event.nutrients?.[nutrient.id]) || 0,
+      event.nutrients?.[nutrient.id] == null
+        ? null
+        : Number(event.nutrients[nutrient.id]),
     ]),
   })
 
 const pantryKeyCandidatesForItem = (item, nutrients) =>
-  [
-    item.key,
-    pantryKeyForEvent(item, nutrients),
-  ].filter(Boolean)
+  [item.key, pantryKeyForEvent(item, nutrients)].filter(Boolean)
 
-const pantryItemFromEvent = (event, nutrients, now = new Date().toISOString()) => ({
+const pantryItemFromEvent = (
+  event,
+  nutrients,
+  now = new Date().toISOString(),
+) => ({
   id: createId(),
   key: pantryKeyForEvent(event, nutrients),
   type: event.type || 'meal',
@@ -482,13 +496,20 @@ const pantryItemFromEvent = (event, nutrients, now = new Date().toISOString()) =
         .filter(Boolean),
     ),
   ],
-  plantServings: Number(event.plantServings) || 0,
-  caffeineMg: Number(event.caffeineMg) || 0,
-  alcoholUnits: Number(event.alcoholUnits) || 0,
+  plantServings: event.plantServings ?? null,
+  caffeineMg: event.caffeineMg ?? null,
+  alcoholUnits: event.alcoholUnits ?? null,
   nutrients: nutrients.reduce((values, nutrient) => {
-    values[nutrient.id] = Number(event.nutrients?.[nutrient.id]) || 0
+    values[nutrient.id] =
+      event.nutrients?.[nutrient.id] == null
+        ? null
+        : Number(event.nutrients[nutrient.id])
     return values
   }, {}),
+  quantity: event.quantity ?? 1,
+  unit: event.unit ?? 'portion',
+  source: event.source ?? 'manual',
+  estimateStatus: event.estimateStatus ?? 'unknown',
   notes: event.notes ?? '',
   sourceEventId: event.id,
   timesLogged: 1,
@@ -519,7 +540,8 @@ const backfillPantryFromDays = (settings, days) => {
   events.forEach((event) => {
     const key = pantryKeyForEvent(event, nutrients)
     const existingIndex = keys.get(key)
-    const timestamp = event.updatedAt || event.createdAt || new Date().toISOString()
+    const timestamp =
+      event.updatedAt || event.createdAt || new Date().toISOString()
 
     if (existingIndex !== undefined) {
       pantryItems[existingIndex] = {
@@ -544,11 +566,55 @@ const backfillPantryFromDays = (settings, days) => {
 }
 
 function App() {
-  const [initial] = useState(initialiseApp)
+  return (
+    <Portraits>
+      {(profile) => <Journal key={profile} profile={profile} />}
+    </Portraits>
+  )
+}
+function Journal({ profile }) {
+  const [initial] = useState(() => initialiseApp(profile))
   const [settings, setSettings] = useState(initial.settings)
   const [days, setDays] = useState(initial.days)
-  const [restoreSafetyBackup, setRestoreSafetyBackup] = useState(
-    loadRestoreSafetyBackup,
+  const [persistenceStatus, setPersistenceStatus] = useState({
+    phase: 'loading',
+    local: false,
+    pool: false,
+    message: 'Opening your fieldbook…',
+  })
+  const [persistence] = useState(() =>
+    createWellFedPersistence({
+      profile,
+      initial: { days: initial.days, settings: initial.settings },
+      onStatus: setPersistenceStatus,
+    }),
+  )
+  const [ready, setReady] = useState(false)
+  const [readOnly, setReadOnly] = useState(false)
+  const [quickEntry, setQuickEntry] = useState(null)
+  const [portionItem, setPortionItem] = useState(null)
+  const [undo, setUndo] = useState(null)
+  const [showTrendDetail, setShowTrendDetail] = useState(false)
+  const [clock, setClock] = useState(() => new Date())
+  const season = ukSeason(clock)
+  useEffect(() => {
+    const refresh = () => setClock(new Date())
+    const timer = window.setInterval(refresh, 60000)
+    document.addEventListener('visibilitychange', refresh)
+    window.addEventListener('focus', refresh)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refresh)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [])
+  const realToday = todayKey()
+  const insight = useMemo(
+    () => buildWellnessInsight(days, settings, realToday),
+    [days, settings, realToday],
+  )
+  const [restoreSafetyBackup, setRestoreSafetyBackup] = useState(() =>
+    loadRestoreSafetyBackup(profile),
   )
   const [activeTab, setActiveTab] = useState('dashboard')
   const [draft, setDraft] = useState('')
@@ -577,24 +643,70 @@ function App() {
   const nutrients = useMemo(() => getNutrients(settings), [settings])
   const exerciseNames = useMemo(() => collectExerciseNames(days), [days])
   const currentDate = selectedDate
-  const realToday = todayKey()
   const isViewingToday = currentDate === realToday
   const canGoForward = currentDate < realToday
   const currentMonth = getMonthKey(currentDate)
 
   useEffect(() => {
-    saveSettings(settings)
-  }, [settings])
+    let active = true
+    persistence
+      .load()
+      .then((loaded) => {
+        if (!active) return
+        setDays(loaded.days)
+        setSettings(loaded.settings)
+        setReadOnly(Boolean(loaded.readOnly))
+        setReady(true)
+      })
+      .catch((error) => {
+        if (active) {
+          setReadOnly(true)
+          setReady(true)
+          setPersistenceStatus({
+            phase: 'error',
+            local: false,
+            pool: false,
+            message: error.message,
+          })
+        }
+      })
+    return () => {
+      active = false
+      persistence.close()
+    }
+  }, [persistence])
 
   useEffect(() => {
-    saveDays(days)
-  }, [days])
+    if (!ready || readOnly) return undefined
+    persistence.save({ days, settings })
+    return undefined
+  }, [days, settings, ready, readOnly, persistence])
+
+  useEffect(() => {
+    const warnWhileUnsaved = (event) => {
+      if (
+        persistence.status().phase === 'saving' ||
+        (!persistence.status().local && ready)
+      ) {
+        event.preventDefault()
+        event.returnValue = ''
+      }
+    }
+    window.addEventListener('beforeunload', warnWhileUnsaved)
+    return () => window.removeEventListener('beforeunload', warnWhileUnsaved)
+  }, [persistence, ready])
+
+  useEffect(() => {
+    if (!undo) return undefined
+    const timeout = setTimeout(() => setUndo(null), 12000)
+    return () => clearTimeout(timeout)
+  }, [undo])
 
   useEffect(() => {
     if (!toast) return undefined
-    const timeout = setTimeout(() => setToast(''), 3200)
+    const timeout = setTimeout(() => setToast(''), undo ? 12000 : 4500)
     return () => clearTimeout(timeout)
-  }, [toast])
+  }, [toast, undo])
 
   useEffect(() => {
     if (!attentionTarget) return undefined
@@ -649,10 +761,6 @@ function App() {
     () => getDayTotals(dashboardDay, nutrients),
     [dashboardDay, nutrients],
   )
-  const dashboardWeek = useMemo(
-    () => getWeekSummary(days, settings, realToday),
-    [days, realToday, settings],
-  )
 
   const selectDate = (dateKey) => {
     setSelectedDate(dateKey)
@@ -677,6 +785,7 @@ function App() {
   }
 
   const updateDay = (date, updater) => {
+    setUndo(null)
     setDays((previous) => {
       const existing = ensureDay(previous, date, settings)
       const updated = updater(existing)
@@ -713,10 +822,7 @@ function App() {
     }
     updateDay(date, (day) => ({
       ...day,
-      bodyCompositionEntries: [
-        ...(day.bodyCompositionEntries ?? []),
-        entry,
-      ],
+      bodyCompositionEntries: [...(day.bodyCompositionEntries ?? []), entry],
     }))
     setToast('Body composition saved.')
   }
@@ -888,14 +994,18 @@ function App() {
       title: `${eventType[0].toUpperCase()}${eventType.slice(1)} template`,
       text: template,
     })
-    setTemplateFeedback(`${eventType[0].toUpperCase()}${eventType.slice(1)} template ready.`)
-    copyText(template, message, fallbackMessage, { toast: false }).then((copied) => {
-      setTemplateFeedback(
-        copied
-          ? `${eventType[0].toUpperCase()}${eventType.slice(1)} template copied.`
-          : `${eventType[0].toUpperCase()}${eventType.slice(1)} template ready. Use Copy again or Select text if clipboard access is blocked.`,
-      )
-    })
+    setTemplateFeedback(
+      `${eventType[0].toUpperCase()}${eventType.slice(1)} template ready.`,
+    )
+    copyText(template, message, fallbackMessage, { toast: false }).then(
+      (copied) => {
+        setTemplateFeedback(
+          copied
+            ? `${eventType[0].toUpperCase()}${eventType.slice(1)} template copied.`
+            : `${eventType[0].toUpperCase()}${eventType.slice(1)} template ready. Use Copy again or Select text if clipboard access is blocked.`,
+        )
+      },
+    )
   }
 
   const copyTemplate = (eventType) => {
@@ -907,26 +1017,23 @@ function App() {
     setActiveTab('today')
   }
 
-  const openTodayWithTemplate = (eventType) => {
-    setSelectedDate(realToday)
-    setActiveTab('today')
-    setBodyPickerMode(null)
-    setAttentionTarget({ id: Date.now(), target: 'food' })
-    copyTemplateForDate(
-      eventType,
-      realToday,
-      `${eventType[0].toUpperCase()}${eventType.slice(1)} template ready.`,
-      `${eventType[0].toUpperCase()}${eventType.slice(1)} template ready. Select the visible text if copy is blocked.`,
-    )
-  }
-
-  const addDashboardWater = () => {
+  const addDashboardWater = (amountMl = 250) => {
+    const hydrationEvent = {
+      id: createId(),
+      date: realToday,
+      time: timeNow(),
+      amountMl,
+      createdAt: new Date().toISOString(),
+    }
     updateDay(realToday, (day) => ({
       ...day,
-      waterMl: Math.max(0, (Number(day.waterMl) || 0) + 250),
+      waterMl: Math.max(0, (Number(day.waterMl) || 0) + amountMl),
+      observations: { ...day.observations, waterMl: true },
+      hydrationEvents: [...(day.hydrationEvents ?? []), hydrationEvent],
     }))
+    setUndo({ days, settings, label: `${amountMl} ml water added` })
     setUpdatedMetric('fluids')
-    setToast('Added 250ml fluids.')
+    setToast(`${amountMl} ml water noted.`)
   }
 
   const openTodayBodyNote = () => {
@@ -957,17 +1064,21 @@ function App() {
         // Fall through to the async clipboard attempt below.
       }
     }
-    const copied = await copyText(reportPreview.text, `${reportPreview.title} copied.`)
+    const copied = await copyText(
+      reportPreview.text,
+      `${reportPreview.title} copied.`,
+    )
     if (copied) markReportCopied()
   }
 
   const downloadVisibleReport = () => {
     if (!reportPreview) return
     const slug = reportPreview.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+    const extension = reportPreview.format === 'json' ? 'json' : 'txt'
     downloadTextFile(
-      `wellfed-${slug}-${currentDate}.txt`,
+      `wellfed-${slug}-${currentDate}.${extension}`,
       reportPreview.text,
-      'text/plain',
+      extension === 'json' ? 'application/json' : 'text/plain',
     )
     setToast(`${reportPreview.title} downloaded.`)
   }
@@ -985,6 +1096,7 @@ function App() {
   }
 
   const upsertEvent = (event, previousEvent) => {
+    setUndo(null)
     setDays((previous) => {
       let next = previousEvent
         ? removeEventFromDay(previous, previousEvent.date, previousEvent.id)
@@ -1006,6 +1118,7 @@ function App() {
   }
 
   const archiveEventToPantry = (event) => {
+    setUndo(null)
     const key = pantryKeyForEvent(event, nutrients)
     const now = new Date().toISOString()
 
@@ -1013,8 +1126,8 @@ function App() {
       const pantryItems = Array.isArray(previous.pantryItems)
         ? previous.pantryItems
         : []
-      const existingIndex = pantryItems.findIndex(
-        (item) => pantryKeyCandidatesForItem(item, nutrients).includes(key),
+      const existingIndex = pantryItems.findIndex((item) =>
+        pantryKeyCandidatesForItem(item, nutrients).includes(key),
       )
 
       if (existingIndex >= 0) {
@@ -1038,29 +1151,51 @@ function App() {
 
       return {
         ...previous,
-        pantryItems: [pantryItemFromEvent(event, nutrients, now), ...pantryItems],
+        pantryItems: [
+          pantryItemFromEvent(event, nutrients, now),
+          ...pantryItems,
+        ],
       }
     })
   }
 
-  const logPantryItem = (item) => {
+  const logPantryItem = (
+    item,
+    multiplier = 1,
+    destinationDate = currentDate,
+  ) => {
     const now = new Date().toISOString()
     const event = {
       id: createId(),
       type: item.type || 'meal',
       name: item.name,
-      date: currentDate,
+      date: destinationDate,
       time: timeNow(),
-      cycleDay: today.cycleDay,
+      cycleDay: ensureDay(days, destinationDate, settings).cycleDay,
       plantFoods: [...(item.plantFoods ?? [])],
-      plantServings: Number(item.plantServings) || 0,
+      plantServings:
+        item.plantServings == null
+          ? null
+          : Number(item.plantServings) * multiplier,
       satietyScore: '',
-      caffeineMg: Number(item.caffeineMg) || 0,
-      alcoholUnits: Number(item.alcoholUnits) || 0,
+      caffeineMg:
+        item.caffeineMg == null ? null : Number(item.caffeineMg) * multiplier,
+      alcoholUnits:
+        item.alcoholUnits == null
+          ? null
+          : Number(item.alcoholUnits) * multiplier,
       nutrients: nutrients.reduce((values, nutrient) => {
-        values[nutrient.id] = Number(item.nutrients?.[nutrient.id]) || 0
+        values[nutrient.id] =
+          item.nutrients?.[nutrient.id] == null
+            ? null
+            : Number(item.nutrients[nutrient.id]) * multiplier
         return values
       }, {}),
+      quantity: (Number(item.quantity) || 1) * multiplier,
+      unit: item.unit ?? 'portion',
+      source: item.source ?? 'manual',
+      estimateStatus: item.estimateStatus ?? 'unknown',
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       notes: item.notes ?? 'Logged from pantry.',
       rawText: '',
       createdAt: now,
@@ -1072,7 +1207,7 @@ function App() {
     archiveEventToPantry(event)
     setFlyNonce(Date.now())
     setSelectedDate(event.date)
-    setActiveTab('today')
+    setUndo({ days, settings, label: `${event.name} noted` })
     setToast(`${event.name} logged from pantry.`)
   }
 
@@ -1083,6 +1218,7 @@ function App() {
         (item) => item.id !== itemId,
       ),
     }))
+    setUndo({ days, settings, label: 'Pantry item removed' })
     setToast('Pantry item removed.')
   }
 
@@ -1113,13 +1249,11 @@ function App() {
   }
 
   const editEvent = (event) => {
-    setEditingEvent(event)
-    setDraft(serializeEventToTemplate(event, nutrients))
-    setParserError('')
-    setSelectedDate(event.date)
-    setActiveTab('today')
-    setFoodEntryOpen(true)
-    setToast('Event loaded for editing.')
+    setQuickEntry({
+      mode: event.type === 'supplement' ? 'supplement' : 'food',
+      item: event,
+      date: event.date,
+    })
   }
 
   const deleteEvent = (event) => {
@@ -1129,7 +1263,8 @@ function App() {
       setDraft('')
       setFoodEntryOpen(false)
     }
-    setToast('Event deleted.')
+    setUndo({ days, settings, label: 'Food note removed' })
+    setToast('Food note removed.')
   }
 
   const openDuplicateEvent = (event) => {
@@ -1259,7 +1394,8 @@ function App() {
       if (
         existing.some(
           (item) =>
-            item.id === nutrient.id || item.templateKey === nutrient.templateKey,
+            item.id === nutrient.id ||
+            item.templateKey === nutrient.templateKey,
         )
       ) {
         setToast('That nutrient already exists.')
@@ -1307,7 +1443,7 @@ function App() {
   }
 
   const updateFoodEventTime = (event, time) => {
-    if (!/^\d{2}:\d{2}$/.test(time)) return
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return
 
     updateDay(event.date, (day) => {
       const updatedEvents = (day.events ?? []).map((item) => {
@@ -1387,7 +1523,9 @@ function App() {
 
   const logBowelEvent = (details) => {
     const payload =
-      typeof details === 'object' && details !== null ? details : { type: details }
+      typeof details === 'object' && details !== null
+        ? details
+        : { type: details }
     const mechanics = Object.entries(payload.mechanics ?? {}).reduce(
       (summary, [key, value]) => {
         if (value !== '' && value !== null && value !== undefined) {
@@ -1400,7 +1538,7 @@ function App() {
     const bowelEvent = {
       id: createId(),
       date: currentDate,
-      time: timeNow(),
+      time: payload.time ?? timeNow(),
       type: Number(payload.type),
       ...(payload.strainScore !== undefined && payload.strainScore !== ''
         ? { strainScore: Number(payload.strainScore) }
@@ -1408,7 +1546,9 @@ function App() {
       ...(payload.painScore !== undefined && payload.painScore !== ''
         ? { painScore: Number(payload.painScore) }
         : {}),
-      ...(payload.emptyingQuality ? { emptyingQuality: payload.emptyingQuality } : {}),
+      ...(payload.emptyingQuality
+        ? { emptyingQuality: payload.emptyingQuality }
+        : {}),
       ...(payload.toiletTime ? { toiletTime: payload.toiletTime } : {}),
       ...(payload.repeatTrips === 'yes'
         ? { repeatTrips: true }
@@ -1426,11 +1566,12 @@ function App() {
       ),
     }))
     setBodyPickerMode(null)
-    setToast(`Type ${payload.type} appearance and evacuation note logged.`)
+    setUndo({ days, settings, label: 'Stool note added' })
+    setToast('Digestion note saved.')
   }
 
   const updateBowelEventTime = (eventId, time) => {
-    if (!/^\d{2}:\d{2}$/.test(time)) return
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return
 
     updateDay(currentDate, (day) => ({
       ...day,
@@ -1452,9 +1593,12 @@ function App() {
   const deleteBowelEvent = (eventId) => {
     updateDay(currentDate, (day) => ({
       ...day,
-      bowelEvents: (day.bowelEvents ?? []).filter((event) => event.id !== eventId),
+      bowelEvents: (day.bowelEvents ?? []).filter(
+        (event) => event.id !== eventId,
+      ),
     }))
-    setToast('Bowel event deleted.')
+    setUndo({ days, settings, label: 'Stool note removed' })
+    setToast('Stool note removed.')
   }
 
   const logBodyScoreEvent = (kind, score, notes = '') => {
@@ -1607,7 +1751,7 @@ function App() {
   }
 
   const updateGlp1DoseTime = (eventId, time) => {
-    if (!/^\d{2}:\d{2}$/.test(time)) return
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return
 
     updateDay(currentDate, (day) => ({
       ...day,
@@ -1635,7 +1779,7 @@ function App() {
   }
 
   const updateBodyEventTime = (eventId, time) => {
-    if (!/^\d{2}:\d{2}$/.test(time)) return
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return
 
     updateDay(currentDate, (day) => ({
       ...day,
@@ -1657,7 +1801,9 @@ function App() {
   const deleteBodyEvent = (eventId) => {
     updateDay(currentDate, (day) => ({
       ...day,
-      bodyEvents: (day.bodyEvents ?? []).filter((event) => event.id !== eventId),
+      bodyEvents: (day.bodyEvents ?? []).filter(
+        (event) => event.id !== eventId,
+      ),
     }))
     setToast('Body event deleted.')
   }
@@ -1769,7 +1915,7 @@ function App() {
     )
   }
 
-  const restoreBackupObject = (
+  const restoreBackupObject = async (
     incomingBackup,
     successMessage = 'Backup restored. Undo copy saved.',
   ) => {
@@ -1782,7 +1928,17 @@ function App() {
             pantryBackfilledAt: new Date().toISOString(),
           }
       const safetyBackup = exportBackup(days, settings)
-      saveRestoreSafetyBackup(safetyBackup)
+      try {
+        saveRestoreSafetyBackup(safetyBackup, profile)
+      } catch {
+        /* Transactional recovery also retains the previous bytes. */
+      }
+      await persistence.recover({
+        days: backup.days,
+        settings: importedSettings,
+      })
+      setReadOnly(false)
+      setReady(true)
       setRestoreSafetyBackup(safetyBackup)
       setSettings(importedSettings)
       setDays(backup.days)
@@ -1812,14 +1968,14 @@ function App() {
     if (!file) return
     try {
       const text = await file.text()
-      importBackupText(text)
+      await importBackupText(text)
     } catch {
       setToast('Could not read that backup file.')
     }
   }
 
-  const undoLastRestore = () => {
-    const savedBackup = loadRestoreSafetyBackup()
+  const undoLastRestore = async () => {
+    const savedBackup = loadRestoreSafetyBackup(profile)
     if (!savedBackup) {
       setToast('No restore undo copy found.')
       setRestoreSafetyBackup(null)
@@ -1828,9 +1984,11 @@ function App() {
 
     try {
       const backup = normalizeBackup(savedBackup)
+      await persistence.recover(backup)
+      setReadOnly(false)
       setSettings(backup.settings)
       setDays(backup.days)
-      clearRestoreSafetyBackup()
+      clearRestoreSafetyBackup(profile)
       setRestoreSafetyBackup(null)
       setToast('Restore undone.')
     } catch (error) {
@@ -1838,45 +1996,306 @@ function App() {
     }
   }
 
+  const removeRecord = (entry) => {
+    if (entry.category === 'food') return deleteEvent(entry)
+    const key =
+      entry.category === 'water'
+        ? 'hydrationEvents'
+        : entry.category === 'stool'
+          ? 'bowelEvents'
+          : 'bodyEvents'
+    updateDay(entry.date || realToday, (day) => ({
+      ...day,
+      [key]: (day[key] ?? []).filter((item) => item.id !== entry.id),
+      ...(key === 'hydrationEvents'
+        ? {
+            waterMl: Math.max(
+              0,
+              (Number(day.waterMl) || 0) - Number(entry.amountMl || 0),
+            ),
+          }
+        : {}),
+    }))
+    setUndo({ days, settings, label: 'Note removed' })
+    setToast('Note removed. You can undo this.')
+  }
+  const downloadRecovery = async () => {
+    const archive = await persistence.recoveryArchive()
+    const previous = await persistence.recoveryBackup()
+    if (!archive && !previous) {
+      setToast('No earlier recovery copy is stored.')
+      return
+    }
+    downloadTextFile(
+      `wellfed-recovery-${realToday}.json`,
+      JSON.stringify({ app: 'WellFedRecovery', archive, previous }, null, 2),
+      'application/json',
+    )
+  }
+  const openQuick = (mode, item = null, pantryOnly = false) => {
+    if (!ready || readOnly || persistenceStatus.phase === 'conflict') return
+    setSelectedDate(realToday)
+    setQuickEntry({ mode, item, pantryOnly, date: realToday })
+  }
+  const saveQuickFood = (event, options) => {
+    if (!options.pantryOnly) upsertEvent(event, options.previousEvent)
+    if (options.pantryOnly) {
+      const saved = {
+        ...pantryItemFromEvent(event, nutrients),
+        timesLogged: 0,
+        favourite: true,
+        sourceEventId: null,
+      }
+      setSettings((previous) => ({
+        ...previous,
+        pantryItems: [
+          saved,
+          ...(previous.pantryItems ?? []).filter(
+            (item) => item.key !== saved.key,
+          ),
+        ],
+      }))
+    } else archiveEventToPantry(event)
+    setUndo({
+      days,
+      settings,
+      label: options.pantryOnly
+        ? 'Regular saved'
+        : options.previousEvent
+          ? 'Food note updated'
+          : 'Food note added',
+    })
+    setToast(
+      options.pantryOnly
+        ? 'Saved for another day.'
+        : options.previousEvent
+          ? 'Your note is updated.'
+          : 'Nourishment noted.',
+    )
+  }
+  const saveCheckIn = (payload) => {
+    const entry = {
+      ...payload,
+      id: createId(),
+      kind: 'wellbeing',
+      date: realToday,
+      createdAt: new Date().toISOString(),
+      source: 'manual',
+    }
+    updateDay(realToday, (day) => ({
+      ...day,
+      bodyEvents: [...(day.bodyEvents ?? []), entry],
+    }))
+    setUndo({ days, settings, label: 'Check-in added' })
+    setToast('A moment for you, noted.')
+  }
+  const toggleFavourite = (id) => {
+    setUndo(null)
+    setSettings((previous) => ({
+      ...previous,
+      pantryItems: (previous.pantryItems ?? []).map((item) =>
+        item.id === id ? { ...item, favourite: !item.favourite } : item,
+      ),
+    }))
+  }
+  const exportAnalysis = () => {
+    const text = JSON.stringify(
+      buildAnalysisBundle(days, settings, { endDate: realToday }),
+      null,
+      2,
+    )
+    setReportPreview({
+      title: 'Analysis bundle',
+      text,
+      format: 'json',
+      generatedAt: new Date().toISOString(),
+    })
+    downloadTextFile(
+      `wellfed-analysis-${realToday}.json`,
+      text,
+      'application/json',
+    )
+    setToast('Analysis bundle ready. You can also copy the visible text.')
+  }
+  const resolveCopies = async (choice) => {
+    try {
+      const selected = await persistence[choice]()
+      setDays(selected.days)
+      setSettings(selected.settings)
+      setReadOnly(false)
+    } catch (error) {
+      setToast(error.message)
+    }
+  }
+
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-season={season}>
       <header className="app-header">
-        <div className="brand-lockup" aria-label="WellFed">
-          <img
-            alt=""
-            aria-hidden="true"
-            className="brand-mark"
-            src={`${import.meta.env.BASE_URL}wellfed-icon.svg`}
-          />
+        <a
+          className="brand-lockup"
+          href="#today"
+          onClick={(event) => {
+            event.preventDefault()
+            setActiveTab('dashboard')
+          }}
+          aria-label="WellFed home"
+        >
+          <DayMark />
           <div>
             <h1>WellFed</h1>
-            <p>{formatDate(currentDate, { year: 'numeric' })}</p>
+            <p>A daily fieldbook for feeling well</p>
           </div>
-        </div>
-        <div className="header-actions">
+        </a>
+        <nav className="tab-nav" aria-label="WellFed sections">
+          {TABS.map((tab) => (
+            <button
+              className={
+                activeTab === tab.id ||
+                (tab.id === 'dashboard' && activeTab === 'today') ||
+                (tab.id === 'week' && activeTab === 'month') ||
+                (tab.id === 'settings' && activeTab === 'health')
+                  ? 'active'
+                  : ''
+              }
+              aria-current={
+                activeTab === tab.id ||
+                (tab.id === 'dashboard' && activeTab === 'today') ||
+                (tab.id === 'week' && activeTab === 'month') ||
+                (tab.id === 'settings' && activeTab === 'health')
+                  ? 'page'
+                  : undefined
+              }
+              key={tab.id}
+              onClick={() => {
+                setUndo(null)
+                setActiveTab(tab.id)
+              }}
+            >
+              <Art
+                name={
+                  {
+                    dashboard: 'sunrise',
+                    week: 'growth',
+                    pantry: 'pantry',
+                    settings: 'tools',
+                  }[tab.id]
+                }
+              />
+              {tab.label}
+            </button>
+          ))}
+        </nav>
+        <div className="profile-area">
+          <ProfilePicker
+            disabled={!ready || persistenceStatus.phase === 'saving'}
+          />
           <span
-            className="save-indicator"
-            aria-live="polite"
+            className={`save-indicator ${persistenceStatus.phase}`}
+            role="status"
           >
             <span aria-hidden="true" />
-            Saved locally
+            {persistenceStatus.phase === 'loading'
+              ? 'Opening…'
+              : persistenceStatus.phase === 'saving'
+                ? 'Saving…'
+                : persistenceStatus.phase === 'conflict'
+                  ? 'Copies need a look'
+                  : persistenceStatus.phase === 'error'
+                    ? 'Not saved'
+                    : persistenceStatus.pool
+                      ? 'Saved · private pool'
+                      : 'Saved on this device'}
           </span>
-          <nav className="tab-nav" aria-label="WellFed sections">
-            {TABS.map((tab) => (
-              <button
-                className={activeTab === tab ? 'active' : ''}
-                key={tab}
-                onClick={() => setActiveTab(tab)}
-                type="button"
-              >
-                {tab}
-              </button>
-            ))}
-          </nav>
         </div>
       </header>
-
-      {toast && <div className="toast">{toast}</div>}
+      <a className="skip-link" href="#main-content">
+        Skip to your fieldbook
+      </a>
+      {toast && (
+        <div className="toast" role="status">
+          {toast}
+          {undo && (
+            <button
+              onClick={() => {
+                setDays(undo.days)
+                setSettings(undo.settings)
+                setUndo(null)
+                setToast('Undone. Your earlier notes are back.')
+              }}
+            >
+              Undo
+            </button>
+          )}
+        </div>
+      )}
+      {quickEntry && (
+        <QuickEntry
+          key={`${quickEntry.mode}-${quickEntry.item?.id ?? 'new'}`}
+          {...quickEntry}
+          nutrients={nutrients}
+          onClose={() => setQuickEntry(null)}
+          onSaveFood={saveQuickFood}
+          onSaveWater={addDashboardWater}
+          onSaveStool={logBowelEvent}
+          onSaveCheckIn={saveCheckIn}
+        />
+      )}
+      {portionItem && (
+        <PortionDialog
+          item={portionItem}
+          onClose={() => setPortionItem(null)}
+          onSave={(amount) => {
+            logPantryItem(portionItem, amount, realToday)
+            setPortionItem(null)
+          }}
+        />
+      )}
+      {(!ready ||
+        readOnly ||
+        ['error', 'conflict'].includes(persistenceStatus.phase)) && (
+        <section className="storage-notice" role="alert">
+          <h2>
+            {!ready
+              ? 'Opening your fieldbook…'
+              : persistenceStatus.phase === 'conflict'
+                ? 'Two copies need your attention'
+                : 'Your notes need a safe place'}
+          </h2>
+          <p>{persistenceStatus.message}</p>
+          {ready && (
+            <div className="button-row">
+              <button onClick={exportJson}>Export recovery copy</button>
+              <label className="file-button">
+                Restore a valid backup
+                <input
+                  type="file"
+                  accept="application/json,.json"
+                  onChange={(event) => {
+                    importJson(event.target.files?.[0])
+                    event.target.value = ''
+                  }}
+                />
+              </label>
+              <button onClick={downloadRecovery}>
+                Export preserved storage
+              </button>
+              {persistenceStatus.phase === 'conflict' && (
+                <>
+                  <button onClick={() => resolveCopies('usePoolVersion')}>
+                    Use private pool copy
+                  </button>
+                  <button onClick={() => resolveCopies('keepBrowserVersion')}>
+                    Keep this browser copy
+                  </button>
+                </>
+              )}
+              <button onClick={() => window.location.reload()}>
+                Reload saved notes
+              </button>
+            </div>
+          )}
+        </section>
+      )}
       {duplicateDraft && (
         <DuplicateEventModal
           draft={duplicateDraft}
@@ -1886,7 +2305,10 @@ function App() {
         />
       )}
 
-      <main>
+      <main
+        id="main-content"
+        inert={!ready || readOnly || persistenceStatus.phase === 'conflict'}
+      >
         {reportPreview && (
           <section className="report-preview-panel wide-panel">
             <div className="section-heading">
@@ -1905,7 +2327,7 @@ function App() {
                   {reportCopied ? 'Copied' : 'Copy report'}
                 </button>
                 <button onClick={downloadVisibleReport} type="button">
-                  Download .txt
+                  Download {reportPreview.format === 'json' ? '.json' : '.txt'}
                 </button>
                 <button onClick={() => setReportPreview(null)} type="button">
                   Hide
@@ -1922,18 +2344,70 @@ function App() {
           </section>
         )}
         {activeTab === 'dashboard' && (
-          <DashboardView
+          <WellnessHome
+            season={season}
+            hour={clock.getHours() + clock.getMinutes() / 60}
             day={dashboardDay}
-            onAddWater={addDashboardWater}
-            onBodyNote={openTodayBodyNote}
-            onLogMeal={() => openTodayWithTemplate('meal')}
-            onOpenToday={openTodayJournal}
-            onSupplement={() => openTodayWithTemplate('supplement')}
-            settings={settings}
+            energyPlan={energyTargetForDay(dashboardDay, settings)}
+            onPeriod={(date, period) => {
+              updateDay(date, (day) => ({ ...day, period }))
+              setUndo({ days, settings, label: 'Period note changed' })
+              setToast(period ? 'Period noted.' : 'Period note cleared.')
+            }}
+            onPatterns={() => {
+              setActiveTab('week')
+              requestAnimationFrame(() =>
+                document.getElementById('cycle-patterns')?.focus(),
+              )
+            }}
+            days={days}
             totals={dashboardTotals}
-            updatedMetric={updatedMetric}
-            week={dashboardWeek}
+            settings={settings}
+            pantryItems={settings.pantryItems ?? []}
+            insight={insight}
+            week={getWeekSummary(days, settings, realToday)}
+            onLog={openQuick}
+            onWater={addDashboardWater}
+            onRepeat={(item) => logPantryItem(item, 1, realToday)}
+            onAdjust={setPortionItem}
+            onJournal={openTodayJournal}
+            onEdit={editEvent}
+            onDelete={deleteEvent}
+            onRemoveRecord={removeRecord}
+            onFavourite={toggleFavourite}
+            onComplete={() => {
+              updateDay(realToday, (day) => ({
+                ...day,
+                completeness:
+                  day.completeness === 'complete' ? 'partial' : 'complete',
+              }))
+              setToast('Day coverage updated.')
+            }}
           />
+        )}
+        {activeTab === 'today' && (
+          <div className="journal-title">
+            <button
+              className="text-button"
+              onClick={() => setActiveTab('dashboard')}
+            >
+              ← Today
+            </button>
+            <h2>
+              <Art name="journal" />
+              Your full journal
+            </h2>
+            <div className="button-row">
+              <button
+                className="primary-action"
+                onClick={() => openQuick('food')}
+              >
+                Log food +
+              </button>
+              <button onClick={() => openQuick('stool')}>Stool note</button>
+              <button onClick={() => openQuick('checkin')}>How I feel</button>
+            </div>
+          </div>
         )}
         {activeTab === 'today' && (
           <TodayView
@@ -2019,7 +2493,37 @@ function App() {
             }}
           />
         )}
-        {activeTab === 'week' && (
+        {(activeTab === 'week' || activeTab === 'month') && (
+          <>
+            <TrendsOverview
+              settings={settings}
+              days={days}
+              date={realToday}
+              insight={insight}
+              onExport={exportAnalysis}
+            />
+            <div className="detail-navigation">
+              <button
+                aria-expanded={showTrendDetail}
+                onClick={() => {
+                  setActiveTab('week')
+                  setShowTrendDetail(!showTrendDetail)
+                }}
+              >
+                {showTrendDetail ? 'Hide' : 'Show'} detailed nutrition &
+                movement
+              </button>
+              <button
+                onClick={() =>
+                  setActiveTab(activeTab === 'month' ? 'week' : 'month')
+                }
+              >
+                {activeTab === 'month' ? 'Weekly detail' : 'Monthly detail'}
+              </button>
+            </div>
+          </>
+        )}
+        {activeTab === 'week' && showTrendDetail && (
           <WeekView
             copyReport={copyReport}
             currentDate={currentDate}
@@ -2039,9 +2543,7 @@ function App() {
         {activeTab === 'health' && (
           <HealthView
             days={days}
-            measurementDefinitions={
-              settings.healthMeasurementDefinitions ?? []
-            }
+            measurementDefinitions={settings.healthMeasurementDefinitions ?? []}
             onDeleteBodyComposition={deleteBodyComposition}
             onDeleteCheckpoint={deleteHealthCheckpoint}
             onSaveBodyComposition={saveBodyComposition}
@@ -2050,11 +2552,52 @@ function App() {
         )}
         {activeTab === 'pantry' && (
           <PantryView
+            onAdd={() => openQuick('food', null, true)}
+            onAdjust={setPortionItem}
+            onFavourite={toggleFavourite}
             logPantryItem={logPantryItem}
             nutrients={nutrients}
             pantryItems={settings.pantryItems ?? []}
             removePantryItem={removePantryItem}
           />
+        )}
+        {activeTab === 'settings' && (
+          <section className="more-intro">
+            <p className="eyebrow">Make it yours</p>
+            <h2>A fieldbook that fits you.</h2>
+            <p>Keep the notes you find helpful. Leave the rest.</p>
+            <div className="button-row">
+              <button onClick={() => setActiveTab('health')}>
+                <Art name="health" />
+                Measurements & health checkpoints ↗
+              </button>
+              <button onClick={openTodayBodyNote}>
+                <Art name="boots" />
+                Movement & body notes ↗
+              </button>
+            </div>
+            <div className="private-pool-note">
+              <h3>
+                <Art name="backup" />
+                Your notes, in safe keeping
+              </h3>
+              <p>{persistenceStatus.message}</p>
+              <p>
+                {import.meta.env.DEV && profile === 'original'
+                  ? 'Your browser journal is copied to a private pool on this computer. It stays here; no AI service receives it automatically.'
+                  : 'Your journal is saved on this device. Export a backup to keep another copy.'}
+              </p>
+              <div className="button-row">
+                <button onClick={exportAnalysis}>
+                  Download analysis bundle
+                </button>
+                <button onClick={exportJson}>Download full backup</button>
+                <button onClick={downloadRecovery}>
+                  Earlier recovery copies
+                </button>
+              </div>
+            </div>
+          </section>
         )}
         {activeTab === 'settings' && (
           <SettingsView
@@ -2089,289 +2632,16 @@ function App() {
   )
 }
 
-const dashboardCareStatuses = ({ day, settings, totals }) => {
-  const foodCount = (day.events ?? []).length
-  const energyTarget = energyTargetForDay(day, settings)
-  const proteinTarget = Number(settings.nutrientTargets.proteinG) || 0
-  const fibreTarget = Number(settings.nutrientTargets.fibreG) || 0
-  const waterTarget = Number(settings.waterTargetMl) || 0
-  const plantTarget = Number(settings.dailyPlantServingsTarget) || 0
-  const calories = Number(totals.caloriesConsumed) || 0
-  const protein = Number(totals.nutrients.proteinG) || 0
-  const fibre = Number(totals.nutrients.fibreG) || 0
-  const fluids = Number(totals.waterMl) || 0
-  const plants = Number(totals.plantServings) || 0
-
-  const careStatus = (variant, label, value, unit, target, phrase, notice) => ({
-    label,
-    notice,
-    phrase,
-    target,
-    unit,
-    value,
-    valueText: `${formatAmount(value, unit === 'servings' ? 1 : 0)} ${unit}`,
-    variant,
-  })
-
-  let energyPhrase = 'Quiet so far'
-  let energyNotice = 'Energy is quiet so far'
-  if (!foodCount) {
-    energyPhrase = 'No food logged yet'
-    energyNotice = 'No food logged yet'
-  } else if (energyTarget && calories >= energyTarget * 0.85) {
-    energyPhrase = 'Well filled'
-    energyNotice = 'Energy is well filled'
-  } else if (calories > 0) {
-    energyPhrase = 'Has started'
-    energyNotice = 'Energy has started'
-  }
-
-  let proteinPhrase = protein > 0 ? 'Has started' : 'Quiet so far'
-  let proteinNotice = protein > 0 ? 'Protein has started' : 'Protein is quiet so far'
-  if (proteinTarget && protein < proteinTarget * 0.35) {
-    proteinPhrase = 'Still quiet'
-    proteinNotice = 'Protein is still quiet'
-  } else if (proteinTarget && protein >= proteinTarget * 0.85) {
-    proteinPhrase = 'Well represented'
-    proteinNotice = 'Protein is well represented'
-  } else if (proteinTarget && protein >= proteinTarget * 0.5) {
-    proteinPhrase = 'Steady base'
-    proteinNotice = 'Protein has a steady base'
-  }
-
-  let fibrePhrase = fibre > 0 ? 'Building' : 'Quiet so far'
-  let fibreNotice = fibre > 0 ? 'Fibre is building' : 'Fibre is quiet so far'
-  if (fibreTarget && fibre < fibreTarget * 0.35 && foodCount) {
-    fibrePhrase = 'Just beginning'
-    fibreNotice = 'Fibre is just beginning'
-  } else if (fibreTarget && fibre >= fibreTarget * 0.75) {
-    fibrePhrase = 'Steady base'
-    fibreNotice = 'Fibre has a steady base'
-  }
-
-  let fluidPhrase = fluids > 0 ? 'Building' : 'Quiet so far'
-  let fluidNotice = fluids > 0 ? 'Fluids are building' : 'Fluids are quiet so far'
-  if (waterTarget && fluids < waterTarget * 0.4) {
-    fluidPhrase = 'Could use a top-up'
-    fluidNotice = 'Hydration could use a top-up'
-  } else if (waterTarget && fluids >= waterTarget * 0.75) {
-    fluidPhrase = 'Nearly there'
-    fluidNotice = 'Fluids are nearly there'
-  }
-
-  let plantPhrase = plants > 0 ? 'Started' : 'Quiet so far'
-  let plantNotice = plants > 0 ? 'Plants are started' : 'Plants are quiet so far'
-  if (plantTarget && plants <= 0 && foodCount) {
-    plantPhrase = 'Not started yet'
-    plantNotice = 'Plants have not started yet'
-  } else if (plantTarget && plants >= plantTarget * 0.75) {
-    plantPhrase = 'Lively today'
-    plantNotice = 'Plants are lively today'
-  }
-
-  return [
-    careStatus('energy', 'Energy', calories, 'kcal', energyTarget, energyPhrase, energyNotice),
-    careStatus('protein', 'Protein', protein, 'g', proteinTarget, proteinPhrase, proteinNotice),
-    careStatus('fibre', 'Fibre', fibre, 'g', fibreTarget, fibrePhrase, fibreNotice),
-    careStatus('fluids', 'Fluids', fluids, 'ml', waterTarget, fluidPhrase, fluidNotice),
-    careStatus('plants', 'Plants', plants, 'servings', plantTarget, plantPhrase, plantNotice),
-  ]
-}
-
-function DashboardView({
-  day,
-  onAddWater,
-  onBodyNote,
-  onLogMeal,
-  onSupplement,
-  settings,
-  totals,
-  updatedMetric,
-}) {
-  const careStatuses = dashboardCareStatuses({ day, settings, totals })
-  const insights = careStatuses.map((status) => status.notice).filter(Boolean)
-  const noticeSignature = insights.join('|')
-  const [noticeIndex, setNoticeIndex] = useState(0)
-  const [selectedMetric, setSelectedMetric] = useState(null)
-  const currentNotice = insights[noticeIndex % insights.length] ?? 'Today is taking shape'
-  const selectedStatus = careStatuses.find((status) => status.variant === selectedMetric)
-
-  useEffect(() => {
-    if (insights.length < 2) return undefined
-    const timeout = window.setInterval(() => {
-      setNoticeIndex((index) => (index + 1) % insights.length)
-    }, 3600)
-
-    return () => window.clearInterval(timeout)
-  }, [insights.length, noticeSignature])
-
-  return (
-    <div className="screen-grid dashboard-grid">
-      <section className="dashboard-home-base dashboard-care-stage">
-        <span className="dashboard-scene-sun" aria-hidden="true" />
-        <div className="home-base-header care-stage-header">
-          <div>
-            <p className="eyebrow">Dashboard</p>
-            <h2>{formatDate(day.date, { year: 'numeric' })}</h2>
-            <p className="home-base-subtitle">
-              A sunlit plate for today&apos;s nourishment markers.
-            </p>
-          </div>
-        </div>
-
-        <div className="care-stage-main">
-          <div className="care-plate-shell" aria-label="Quick input and care markers">
-          <button
-              aria-label="Log meal"
-              className="dashboard-action dashboard-action-meal primary-action rim-action rim-action-meal"
-              onClick={onLogMeal}
-              title="Log meal"
-              type="button"
-          >
-            <span className="dashboard-action-object" aria-hidden="true">
-              <MealIcon />
-            </span>
-            <span className="sr-only">Log meal</span>
-          </button>
-          <button
-              aria-label="Add water"
-              className="dashboard-action dashboard-action-water rim-action rim-action-water"
-              onClick={onAddWater}
-              title="Add water"
-              type="button"
-          >
-            <span className="dashboard-action-object" aria-hidden="true">
-              <WaterGlass percent={percentOf(totals.waterMl, settings.waterTargetMl)} />
-            </span>
-            <span className="sr-only">Add water</span>
-          </button>
-          <button
-              aria-label="Body note"
-              className="dashboard-action dashboard-action-body rim-action rim-action-body"
-              onClick={onBodyNote}
-              title="Body note"
-              type="button"
-          >
-            <span className="dashboard-action-object" aria-hidden="true">
-              <BodyIcon />
-            </span>
-            <span className="sr-only">Body note</span>
-          </button>
-          <button
-              aria-label="Supplement"
-              className="dashboard-action dashboard-action-supplement rim-action rim-action-supplement"
-              onClick={onSupplement}
-              title="Supplement"
-              type="button"
-          >
-            <span className="dashboard-action-object" aria-hidden="true">
-              <TabletIcon />
-            </span>
-            <span className="sr-only">Supplement</span>
-          </button>
-
-            <div className="care-plate" aria-label="Today at a glance">
-              <span className="care-plate-aura" aria-hidden="true" />
-              <span className="care-plate-rim" aria-hidden="true" />
-              <div className={`care-plate-center ${selectedStatus ? 'has-selected-care' : ''}`}>
-                <p className="eyebrow">So far today</p>
-                {selectedStatus ? (
-                  <div aria-live="polite" className="selected-care-status" key={selectedStatus.variant}>
-                    <span className="care-status-label">{selectedStatus.label}</span>
-                    <strong>
-                      {formatAmount(selectedStatus.value, selectedStatus.unit === 'servings' ? 1 : 0)}
-                      <small>{` ${selectedStatus.unit}`}</small>
-                    </strong>
-                    <span className="care-status-phrase">{selectedStatus.phrase}</span>
-                  </div>
-                ) : (
-                  <strong aria-live="polite" className="rotating-notice" key={currentNotice}>
-                    {currentNotice}
-                  </strong>
-                )}
-              </div>
-              <div className="care-plate-markers">
-                {careStatuses.map((status) => (
-                  <DashboardMetric
-                    key={status.variant}
-                    label={status.label}
-                    onSelect={() => {
-                      setSelectedMetric((current) => (
-                        current === status.variant ? null : status.variant
-                      ))
-                    }}
-                    phrase={status.phrase}
-                    selected={selectedMetric === status.variant}
-                    target={status.target}
-                    unit={status.unit}
-                    value={status.value}
-                    valueText={status.valueText}
-                    variant={status.variant}
-                    updated={updatedMetric === status.variant}
-                  />
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-    </div>
-  )
-}
-
-function DashboardMetric({
-  label,
-  onSelect,
-  phrase,
-  selected = false,
-  streamTotals = null,
-  target,
-  unit,
-  updated = false,
-  value,
-  valueText,
-  variant,
-}) {
-  const markerFill = `${percentOf(value, target)}%`
-  const accessibleValue = valueText ?? `${formatAmount(value, unit === 'servings' ? 1 : 0)} ${unit}`
-  const metricIcon = {
-    energy: <EnergyMarkerIcon />,
-    fibre: <WheatIcon />,
-    fluids: <FluidMarkerIcon />,
-    plants: <PlantMarkerIcon />,
-    protein: <MeatBoneIcon />,
-  }[variant]
-
-  return (
-    <button
-      aria-label={`${label}: ${accessibleValue}. ${phrase}`}
-      aria-pressed={selected}
-      className={`dashboard-metric ${variant} ${selected ? 'selected' : ''} ${updated ? 'metric-updated' : ''}`}
-      onClick={onSelect}
-      style={{ '--marker-fill': markerFill }}
-      title={`${label}: ${accessibleValue}. ${phrase}`}
-      type="button"
-    >
-      <span className="metric-object" aria-hidden="true">
-        {metricIcon}
-      </span>
-      <span className="metric-fill" aria-hidden="true">
-        <span />
-      </span>
-      <span className="metric-label sr-only">{`${label}: ${accessibleValue}. ${phrase}`}</span>
-      <ProgressBar target={target} unit={unit} value={value} />
-      {streamTotals && <CalorieStreamBar totals={streamTotals} />}
-    </button>
-  )
-}
-
 function CalorieStreamBar({ totals = {} }) {
   const trueTotal = Number(totals.caloriesKcal ?? totals.total) || 0
   const streamValues = CALORIE_STREAMS.map((stream) => ({
     ...stream,
     value: Number(totals[stream.id]) || 0,
   }))
-  const streamTotal = streamValues.reduce((sum, stream) => sum + stream.value, 0)
+  const streamTotal = streamValues.reduce(
+    (sum, stream) => sum + stream.value,
+    0,
+  )
   const denominator = Math.max(trueTotal, streamTotal, 1)
 
   return (
@@ -2491,10 +2761,11 @@ function TodayView({
   useEffect(() => {
     if (!attentionTarget) return undefined
     const timeout = window.setTimeout(() => {
-      const bodyPicker = bodyPanelRef.current?.querySelector('.body-event-picker')
+      const bodyPicker =
+        bodyPanelRef.current?.querySelector('.body-event-picker')
       const element =
         attentionKind === 'body'
-          ? bodyPicker ?? bodyPanelRef.current
+          ? (bodyPicker ?? bodyPanelRef.current)
           : foodEntryRef.current
       const prefersReducedMotion = window.matchMedia(
         '(prefers-reduced-motion: reduce)',
@@ -2534,6 +2805,7 @@ function TodayView({
     updateDay(today.date, (day) => ({
       ...day,
       [field]: Math.max(0, (Number(day[field]) || 0) + amount),
+      observations: { ...day.observations, [field]: true },
     }))
   }
 
@@ -2554,7 +2826,9 @@ function TodayView({
             >
               {'<'}
             </button>
-            <p className="eyebrow">{isViewingToday ? 'Today' : 'Selected day'}</p>
+            <p className="eyebrow">
+              {isViewingToday ? 'Today' : 'Selected day'}
+            </p>
             {!isViewingToday && (
               <button className="today-jump" onClick={goToToday} type="button">
                 Today
@@ -2587,10 +2861,16 @@ function TodayView({
             </label>
           </div>
         </div>
-        {colaStretch && <ColaStretchCard stretch={colaStretch} />}
+        {colaStretch && (
+          <details className="optional-tracker">
+            <summary>Your optional cola tracker</summary>
+            <ColaStretchCard stretch={colaStretch} />
+          </details>
+        )}
         <div className="focus-rings">
           <CycleMoon
             day={today.cycleDay}
+            inferred={cycleHistory(days, today.date).at(today.date).day}
             onChange={(value) =>
               updateDay(today.date, (day) => ({
                 ...day,
@@ -2658,12 +2938,18 @@ function TodayView({
         />
       </section>
 
-      <MovementRecoveryPanel
-        date={today.date}
-        movement={today.movementRecovery}
-        onChange={(updates) => updateMovementRecovery(today.date, updates)}
-        onLogWorkout={() => setBodyPickerMode('workout')}
-      />
+      <details className="movement-disclosure wide-panel">
+        <summary>
+          <Art name="boots" />
+          Movement & recovery notes
+        </summary>
+        <MovementRecoveryPanel
+          date={today.date}
+          movement={today.movementRecovery}
+          onChange={(updates) => updateMovementRecovery(today.date, updates)}
+          onLogWorkout={() => setBodyPickerMode('workout')}
+        />
+      </details>
 
       <HomeCollapsePanel
         className="visual-panel bank-panel"
@@ -2683,8 +2969,8 @@ function TodayView({
           variant="bank"
         />
         <p className="quiet">
-          {isViewingToday ? 'Today' : 'Selected day'}{' '}
-          energy context: {formatAmount(caloriesConsumed)} / {calorieTarget} kcal -{' '}
+          {isViewingToday ? 'Today' : 'Selected day'} energy context:{' '}
+          {formatAmount(caloriesConsumed)} / {calorieTarget} kcal -{' '}
           {calorieBalanceText(caloriesConsumed, calorieTarget)}
         </p>
       </HomeCollapsePanel>
@@ -2693,9 +2979,7 @@ function TodayView({
         actions={
           <button
             className="icon-action"
-            onClick={() =>
-              setBodyPickerMode((mode) => (mode ? null : 'menu'))
-            }
+            onClick={() => setBodyPickerMode((mode) => (mode ? null : 'menu'))}
             type="button"
           >
             <BodyIcon />
@@ -2768,7 +3052,7 @@ function TodayView({
             <MealIcon />
             <span>
               <span className="eyebrow">Log</span>
-              <h2>Food Event</h2>
+              <h2>Advanced template import</h2>
             </span>
           </button>
           {foodEntryOpen && (
@@ -2863,7 +3147,9 @@ function TodayView({
                 type="button"
               >
                 {editingEvent ? 'Update event' : 'Log event'}
-                {flyNonce > 0 && <span className="flying-bite" key={flyNonce} />}
+                {flyNonce > 0 && (
+                  <span className="flying-bite" key={flyNonce} />
+                )}
               </button>
               {editingEvent && (
                 <button
@@ -2940,6 +3226,7 @@ function TodayView({
         title="Nutrients"
       >
         <NutrientGroups
+          observed={todayTotals.observedNutrients}
           foodTotals={todayTotals.foodNutrients}
           nutrients={nutrients}
           settings={settings}
@@ -2981,7 +3268,24 @@ function HomeCollapsePanel({
           <span className="home-collapse-icon">{icon}</span>
           <span>
             <span className="eyebrow">{eyebrow}</span>
-            <h2>{title}</h2>
+            <h2>
+              <Art
+                name={
+                  {
+                    'Nourishment anchors': 'basket',
+                    'PCOS mode': 'moon4',
+                    'GLP-1 support': 'health',
+                    'Gentle trackers': 'chamomile',
+                    'Energy rhythm': 'sunrise',
+                    'Supplement presets': 'vitamins',
+                    'Vitamins and minerals': 'citrus',
+                    'Reference values': 'tools',
+                    'Backup and restore': 'backup',
+                  }[title] || 'journal'
+                }
+              />
+              {title}
+            </h2>
             {summary && <small>{summary}</small>}
           </span>
           <span className="collapse-chevron" aria-hidden="true" />
@@ -3003,7 +3307,10 @@ function WeekView({
   const week = getWeekSummary(days, settings, currentDate)
   const nutrients = getNutrients(settings)
   const weekRemaining = Number(week.caloriesRemaining) || 0
-  const remainingPercent = percentOf(Math.max(0, weekRemaining), week.weeklyBudget)
+  const remainingPercent = percentOf(
+    Math.max(0, weekRemaining),
+    week.weeklyBudget,
+  )
   const weekBankLabel =
     weekRemaining >= 0
       ? `${formatAmount(weekRemaining)} kcal room in plan`
@@ -3018,7 +3325,9 @@ function WeekView({
         </div>
         <div className={`bank-number ${weekRemaining < 0 ? 'over' : ''}`}>
           <span>{formatAmount(Math.abs(weekRemaining))}</span>
-          <small>{weekRemaining < 0 ? 'kcal above plan' : 'kcal room in plan'}</small>
+          <small>
+            {weekRemaining < 0 ? 'kcal above plan' : 'kcal room in plan'}
+          </small>
         </div>
         <ProgressBar
           target={100}
@@ -3132,10 +3441,7 @@ function WeekView({
 
       <section className="visual-panel bowel-summary-panel">
         <p className="eyebrow">Body events</p>
-        <BowelWeekPanel
-          pcosEnabled={settings.pcos?.enabled}
-          week={week}
-        />
+        <BowelWeekPanel pcosEnabled={settings.pcos?.enabled} week={week} />
       </section>
 
       <MovementTrendPanel
@@ -3281,6 +3587,9 @@ const filterPantryItems = (pantryItems, query) => {
 }
 
 function PantryView({
+  onAdd,
+  onAdjust,
+  onFavourite,
   logPantryItem,
   nutrients,
   pantryItems,
@@ -3294,7 +3603,8 @@ function PantryView({
   const frequentItems = [...pantryItems]
     .filter((item) => !recentIds.has(item.id))
     .sort((a, b) => {
-      const countDelta = (Number(b.timesLogged) || 1) - (Number(a.timesLogged) || 1)
+      const countDelta =
+        (Number(b.timesLogged) || 1) - (Number(a.timesLogged) || 1)
       if (countDelta) return countDelta
       return (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')
     })
@@ -3306,14 +3616,18 @@ function PantryView({
         <div className="section-heading">
           <div>
             <p className="eyebrow">Archive</p>
-            <h2>Pantry</h2>
+            <h2>
+              <Art name="pantry" />
+              The things you come back to.
+            </h2>
             <p className="quiet">
-              {pantryItems.length} reusable {pantryItems.length === 1 ? 'item' : 'items'} saved
+              {pantryItems.length} reusable{' '}
+              {pantryItems.length === 1 ? 'item' : 'items'} saved
             </p>
           </div>
-          <span className="pantry-feature-icon" aria-hidden="true">
-            <PantryIcon />
-          </span>
+          <button className="primary-action" onClick={onAdd}>
+            Add a regular +
+          </button>
         </div>
         {pantryItems.length > 0 && (
           <label className="pantry-search">
@@ -3361,12 +3675,18 @@ function PantryView({
               logPantryItem={logPantryItem}
               nutrients={nutrients}
               removePantryItem={removePantryItem}
+              onAdjust={onAdjust}
+              onFavourite={onFavourite}
             />
           ))}
         </div>
         {pantryItems.length === 0 && (
           <p className="empty-note">
-            Food and supplement logs will collect here automatically for reuse.
+            Your breakfast regulars, favourite lunches and usual supplements
+            belong here. Add one now, then log it in a tap.
+            <button className="text-button" onClick={onAdd}>
+              Add your first regular ↗
+            </button>
           </p>
         )}
         {pantryItems.length > 0 && filteredItems.length === 0 && (
@@ -3401,12 +3721,7 @@ function PantryShelf({ items, logPantryItem, nutrients, title }) {
   )
 }
 
-function PantryQuickPicker({
-  logPantryItem,
-  nutrients,
-  onClose,
-  pantryItems,
-}) {
+function PantryQuickPicker({ logPantryItem, nutrients, onClose, pantryItems }) {
   const [query, setQuery] = useState('')
   const filteredItems = filterPantryItems(pantryItems, query)
 
@@ -3456,22 +3771,24 @@ function PantryQuickPicker({
 }
 
 function PantryItemCard({
+  onAdjust,
+  onFavourite,
   compact = false,
   item,
   logPantryItem,
   nutrients,
   removePantryItem,
 }) {
-  const calories = Number(item.nutrients?.caloriesKcal) || 0
-  const protein = Number(item.nutrients?.proteinG) || 0
-  const fibre = Number(item.nutrients?.fibreG) || 0
+  const calories = item.nutrients?.caloriesKcal
+  const protein = item.nutrients?.proteinG
+  const fibre = item.nutrients?.fibreG
   const caffeine = Number(item.caffeineMg) || 0
   const alcohol = Number(item.alcoholUnits) || 0
   const plantServings = Number(item.plantServings) || 0
   const nutrientCount = nutrients.filter(
     (nutrient) => Number(item.nutrients?.[nutrient.id]) > 0,
   ).length
-  const timesLogged = Number(item.timesLogged) || 1
+  const timesLogged = item.timesLogged == null ? 1 : Number(item.timesLogged)
 
   return (
     <article className={`pantry-item-card ${compact ? 'compact' : ''}`}>
@@ -3479,8 +3796,12 @@ function PantryItemCard({
         <div>
           <strong>{item.name}</strong>
           <span>
-            {timesLogged === 1 ? 'Logged once' : `Logged ${timesLogged} times`} -{' '}
-            last {formatPantryDate(item.updatedAt)}
+            {timesLogged === 0
+              ? 'Saved for later'
+              : timesLogged === 1
+                ? 'Logged once'
+                : `Logged ${timesLogged} times`}{' '}
+            - last {formatPantryDate(item.updatedAt)}
           </span>
         </div>
         <span className="pantry-type-pill">{item.type || 'meal'}</span>
@@ -3500,6 +3821,18 @@ function PantryItemCard({
         <p className="quiet">{item.plantFoods.join(', ')}</p>
       )}
       <div className="pantry-card-actions">
+        {onFavourite && (
+          <button
+            aria-label={`${item.favourite ? 'Unfavourite' : 'Favourite'} ${item.name}`}
+            aria-pressed={Boolean(item.favourite)}
+            onClick={() => onFavourite(item.id)}
+          >
+            {item.favourite ? '★ Favourite' : '☆ Favourite'}
+          </button>
+        )}
+        {onAdjust && (
+          <button onClick={() => onAdjust(item)}>Adjust portion</button>
+        )}
         <button
           className="primary-action"
           onClick={() => logPantryItem(item)}
@@ -3565,7 +3898,7 @@ function SelectableChipGroup({
   options,
   value,
 }) {
-  const values = multiple ? value ?? [] : [value]
+  const values = multiple ? (value ?? []) : [value]
   const toggle = (optionId) => {
     if (!multiple) {
       onChange(optionId)
@@ -3657,7 +3990,7 @@ function SettingsView({
       <SettingsAccordion
         defaultOpen
         eyebrow="Defaults"
-        summary="Fluids, plants, and weekly diversity"
+        summary="Fluids, minimum calories, plants and weekly diversity"
         title="Nourishment anchors"
       >
         <div className="settings-grid-inner">
@@ -3674,6 +4007,26 @@ function SettingsView({
               type="number"
               value={settings.waterTargetMl}
             />
+          </label>
+          <label>
+            <span>Minimum calories (kcal)</span>
+            <input
+              type="number"
+              min="1"
+              placeholder="Use daily energy plan"
+              value={settings.minimumCalories ?? ''}
+              onChange={(event) => {
+                const minimumCalories = Number(event.target.value)
+                updateSettings((previous) => ({
+                  ...previous,
+                  minimumCalories: minimumCalories > 0 ? minimumCalories : '',
+                }))
+              }}
+            />
+            <small>
+              For the Today illustration only. Leave blank to use your daily
+              energy plan.
+            </small>
           </label>
           <label>
             <span>Daily plant servings</span>
@@ -3720,8 +4073,8 @@ function SettingsView({
             <span>
               <strong>PCOS coaching lens</strong>
               <small>
-                Adds optional context prompts and PCOS-aware report insights.
-                It does not diagnose, predict ovulation, or replace medical care.
+                Adds optional context prompts and PCOS-aware report insights. It
+                does not diagnose, predict ovulation, or replace medical care.
               </small>
             </span>
             <input
@@ -3873,7 +4226,9 @@ function SettingsView({
           <label className="toggle-row">
             <span>
               <strong>GLP-1 support mode</strong>
-              <small>Report flags only; daily UI adds dose and symptom logging.</small>
+              <small>
+                Report flags only; daily UI adds dose and symptom logging.
+              </small>
             </span>
             <input
               checked={Boolean(settings.glp1?.enabled)}
@@ -3993,7 +4348,9 @@ function SettingsView({
           <label className="toggle-row compact">
             <span>
               <strong>Track injection site</strong>
-              <small>Abdomen, thigh, upper arm, or other when logging a dose.</small>
+              <small>
+                Abdomen, thigh, upper arm, or other when logging a dose.
+              </small>
             </span>
             <input
               checked={settings.glp1?.trackInjectionSite ?? true}
@@ -4112,7 +4469,11 @@ function SettingsView({
           value={presetDraft}
         />
         {parserError && <pre className="error-box">{parserError}</pre>}
-        <button className="primary-action" onClick={saveSupplementPreset} type="button">
+        <button
+          className="primary-action"
+          onClick={saveSupplementPreset}
+          type="button"
+        >
           Save preset
         </button>
       </SettingsAccordion>
@@ -4208,14 +4569,18 @@ function SettingsView({
                   {nutrient.unit}
                 </span>
               </div>
-              <button onClick={() => removeCustomNutrient(nutrient.id)} type="button">
+              <button
+                onClick={() => removeCustomNutrient(nutrient.id)}
+                type="button"
+              >
                 Remove
               </button>
             </div>
           ))}
           {(settings.customNutrients ?? []).length === 0 && (
             <p className="empty-note">
-              No custom fields yet. Add one when there is something you want to watch.
+              No custom fields yet. Add one when there is something you want to
+              watch.
             </p>
           )}
         </div>
@@ -4273,7 +4638,10 @@ function SettingsView({
             </p>
           </div>
 
-          <div className="backup-summary-grid" aria-label="Current local data summary">
+          <div
+            className="backup-summary-grid"
+            aria-label="Current local data summary"
+          >
             <span>
               <strong>{backupSummary.days}</strong>
               <small>days</small>
@@ -4305,7 +4673,11 @@ function SettingsView({
           </div>
 
           <div className="button-row">
-            <button className="primary-action" onClick={exportJson} type="button">
+            <button
+              className="primary-action"
+              onClick={exportJson}
+              type="button"
+            >
               Download full backup
             </button>
             <button onClick={copyBackupJson} type="button">
@@ -4349,8 +4721,9 @@ function SettingsView({
             <div>
               <h3>Restore from backup</h3>
               <p>
-                Restoring replaces this browser&apos;s local WellFed data. Before
-                it replaces anything, WellFed saves an undo copy in this browser.
+                Restoring replaces this browser&apos;s local WellFed data.
+                Before it replaces anything, WellFed saves an undo copy in this
+                browser.
               </p>
             </div>
             <div className="button-row">
@@ -4385,8 +4758,8 @@ function SettingsView({
               </label>
               <button
                 className="primary-action"
-                onClick={() => {
-                  if (importBackupText(restoreDraft)) {
+                onClick={async () => {
+                  if (await importBackupText(restoreDraft)) {
                     setRestoreDraft('')
                   }
                 }}
@@ -4397,9 +4770,10 @@ function SettingsView({
             </div>
             {restoreSafetyBackup && restoreSafetySummary && (
               <p className="restore-undo-note">
-                Undo copy saved from {formatBackupTime(restoreSafetyBackup.exportedAt)}:{' '}
-                {restoreSafetySummary.days} days, {restoreSafetySummary.foodEvents}{' '}
-                food events.
+                Undo copy saved from{' '}
+                {formatBackupTime(restoreSafetyBackup.exportedAt)}:{' '}
+                {restoreSafetySummary.days} days,{' '}
+                {restoreSafetySummary.foodEvents} food events.
               </p>
             )}
           </div>
@@ -4438,111 +4812,112 @@ function DuplicateEventModal({ draft, onClose, onDuplicate, updateDraft }) {
   }
 
   return (
-    <div className="modal-backdrop" role="presentation">
-      <section
-        aria-label={`Duplicate ${draft.event.name}`}
-        aria-modal="true"
-        className="duplicate-modal"
-        role="dialog"
-      >
-        <div className="duplicate-modal-header">
-          <div>
-            <p className="eyebrow">Duplicate log</p>
-            <h2>{draft.event.name}</h2>
-            <span>{formatDate(draft.date, { year: 'numeric' })}</span>
-          </div>
-          <button aria-label="Close duplicate dialog" onClick={onClose} type="button">
-            x
-          </button>
+    <Dialog
+      label={`Duplicate ${draft.event.name}`}
+      onClose={onClose}
+      className="duplicate-modal"
+    >
+      <div className="duplicate-modal-header">
+        <div>
+          <p className="eyebrow">Duplicate log</p>
+          <h2>{draft.event.name}</h2>
+          <span>{formatDate(draft.date, { year: 'numeric' })}</span>
         </div>
+        <button
+          aria-label="Close duplicate dialog"
+          onClick={onClose}
+          type="button"
+        >
+          x
+        </button>
+      </div>
 
-        <div className="calendar-shell">
-          <div className="calendar-selectors">
-            <label>
-              <span>Month</span>
-              <select
-                onChange={(event) =>
-                  updateCalendarMonth(year, Number(event.target.value))
-                }
-                value={monthIndex}
-              >
-                {MONTH_NAMES.map((monthName, index) => (
-                  <option key={monthName} value={index}>
-                    {monthName}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              <span>Year</span>
-              <select
-                onChange={(event) =>
-                  updateCalendarMonth(Number(event.target.value), monthIndex)
-                }
-                value={year}
-              >
-                {years.map((yearOption) => (
-                  <option key={yearOption} value={yearOption}>
-                    {yearOption}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          <div className="calendar-grid" aria-label="Duplicate date picker">
-            {WEEKDAY_KEYS.map((weekday) => (
-              <span className="calendar-weekday" key={weekday}>
-                {weekday}
-              </span>
-            ))}
-            {calendarCells.map((cell) => (
-              <button
-                aria-pressed={cell.date === draft.date}
-                className={[
-                  'calendar-day',
-                  cell.outside ? 'outside' : '',
-                  cell.date === draft.date ? 'selected' : '',
-                ]
-                  .filter(Boolean)
-                  .join(' ')}
-                key={cell.date}
-                onClick={() => selectDate(cell.date)}
-                type="button"
-              >
-                {Number(cell.date.slice(-2))}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="duplicate-time-row">
+      <div className="calendar-shell">
+        <div className="calendar-selectors">
           <label>
-            <span>Time</span>
-            <input
-              onChange={(event) => updateDraft({ time: event.target.value })}
-              type="time"
-              value={draft.time}
-            />
+            <span>Month</span>
+            <select
+              onChange={(event) =>
+                updateCalendarMonth(year, Number(event.target.value))
+              }
+              value={monthIndex}
+            >
+              {MONTH_NAMES.map((monthName, index) => (
+                <option key={monthName} value={index}>
+                  {monthName}
+                </option>
+              ))}
+            </select>
           </label>
-          <p>Satiation will be blank on the duplicate.</p>
+          <label>
+            <span>Year</span>
+            <select
+              onChange={(event) =>
+                updateCalendarMonth(Number(event.target.value), monthIndex)
+              }
+              value={year}
+            >
+              {years.map((yearOption) => (
+                <option key={yearOption} value={yearOption}>
+                  {yearOption}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
 
-        <div className="duplicate-actions">
-          <button onClick={onClose} type="button">
-            Cancel
-          </button>
-          <button
-            className="primary-action"
-            disabled={!timeIsValid}
-            onClick={onDuplicate}
-            type="button"
-          >
-            Duplicate
-          </button>
+        <div className="calendar-grid" aria-label="Duplicate date picker">
+          {WEEKDAY_KEYS.map((weekday) => (
+            <span className="calendar-weekday" key={weekday}>
+              {weekday}
+            </span>
+          ))}
+          {calendarCells.map((cell) => (
+            <button
+              aria-pressed={cell.date === draft.date}
+              className={[
+                'calendar-day',
+                cell.outside ? 'outside' : '',
+                cell.date === draft.date ? 'selected' : '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
+              key={cell.date}
+              onClick={() => selectDate(cell.date)}
+              type="button"
+            >
+              {Number(cell.date.slice(-2))}
+            </button>
+          ))}
         </div>
-      </section>
-    </div>
+      </div>
+
+      <div className="duplicate-time-row">
+        <label>
+          <span>Time</span>
+          <input
+            onChange={(event) => updateDraft({ time: event.target.value })}
+            type="time"
+            value={draft.time}
+          />
+        </label>
+        <p>Satiation will be blank on the duplicate.</p>
+      </div>
+
+      <div className="duplicate-actions">
+        <button onClick={onClose} type="button">
+          Cancel
+        </button>
+        <button
+          className="primary-action"
+          disabled={!timeIsValid}
+          onClick={onDuplicate}
+          type="button"
+        >
+          Duplicate
+        </button>
+      </div>
+    </Dialog>
   )
 }
 
@@ -4576,210 +4951,32 @@ function IntakeMetric({
 }
 
 function CappuccinoIcon() {
-  return (
-    <img
-      aria-hidden="true"
-      alt=""
-      className="cappuccino-icon"
-      src={coffeeIconUrl}
-    />
-  )
+  return <Art name="coffee" />
 }
-
 function WineGlassIcon() {
-  return (
-    <svg aria-hidden="true" className="wine-icon" viewBox="0 0 86 112">
-      <path
-        className="wine-bowl"
-        d="M21 9h44c9 28 10 52-10 64-5 3-8 8-8 17v8H39v-8c0-9-3-14-8-17C11 61 12 37 21 9Z"
-      />
-      <path
-        className="wine-fill"
-        d="M19 50c12 7 22 5 34-1 8-4 13-5 20-3-1 12-6 21-18 28-5 3-8 8-8 17H39c0-9-3-14-8-17-9-5-14-13-16-24 2-1 3-1 4 0Z"
-      />
-      <path className="wine-stem" d="M43 92v15" />
-      <path className="wine-base" d="M25 107h36" />
-    </svg>
-  )
+  return <Art name="alcohol" />
 }
-
 function ClockIcon() {
-  return (
-    <svg aria-hidden="true" className="clock-icon" viewBox="0 0 64 64">
-      <circle className="clock-face" cx="32" cy="32" r="24" />
-      <path className="clock-hand" d="M32 18v16l11 7" />
-      <path className="clock-spark" d="M17 10l4 5m26-5-4 5" />
-    </svg>
-  )
+  return <Art name="clock" />
 }
-
 function BankIcon() {
-  return (
-    <svg aria-hidden="true" className="bank-icon" viewBox="0 0 74 66">
-      <path className="bank-roof" d="M9 24 37 8l28 16H9Z" />
-      <path className="bank-base" d="M13 54h48M17 46h40" />
-      <path className="bank-column" d="M20 25v21m12-21v21m12-21v21m12-21v21" />
-    </svg>
-  )
+  return <Art name="sunrise" />
 }
-
 function NutrientIcon() {
-  return (
-    <svg aria-hidden="true" className="nutrient-icon" viewBox="0 0 70 70">
-      <circle className="nutrient-node main" cx="35" cy="35" r="12" />
-      <circle className="nutrient-node" cx="18" cy="20" r="7" />
-      <circle className="nutrient-node" cx="54" cy="18" r="7" />
-      <circle className="nutrient-node" cx="52" cy="54" r="7" />
-      <path className="nutrient-link" d="M25 25 32 31m12-11-6 15m8 11-9-8" />
-      <path className="nutrient-pill" d="M16 51c6-6 14-6 20 0-6 6-14 6-20 0Z" />
-    </svg>
-  )
+  return <Art name="citrus" />
 }
-
-function TabletIcon() {
-  return (
-    <svg aria-hidden="true" className="tablet-icon" viewBox="0 0 64 64">
-      <path className="tablet-capsule" d="M12 41c-5-5-5-13 0-18l4-4c5-5 13-5 18 0s5 13 0 18l-4 4c-5 5-13 5-18 0Z" />
-      <path className="tablet-capsule-split" d="m20 27 12 12" />
-      <circle className="tablet-round" cx="45" cy="39" r="10" />
-      <path className="tablet-shine" d="M19 19c3-1 7 0 10 3" />
-    </svg>
-  )
-}
-
-function EnergyMarkerIcon() {
-  return (
-    <svg aria-hidden="true" className="energy-marker-icon" viewBox="0 0 64 64">
-      <circle className="energy-marker-core" cx="32" cy="32" r="15" />
-      <path className="energy-marker-rays" d="M32 8v8m0 32v8M8 32h8m32 0h8M15 15l6 6m22 22 6 6m0-34-6 6M21 43l-6 6" />
-      <circle className="energy-marker-glow" cx="26" cy="26" r="5" />
-    </svg>
-  )
-}
-
-function MeatBoneIcon() {
-  return (
-    <svg aria-hidden="true" className="meat-bone-icon" viewBox="0 0 64 64">
-      <path className="meat-bone-bone" d="M42 33h8c1-4 5-7 9-5 4 2 4 7 1 10 3 3 1 8-3 9-4 1-7-1-8-5h-9" />
-      <path className="meat-bone-cut" d="M9 31c0-13 10-23 24-23 12 0 22 10 22 23 0 15-14 26-29 22C15 50 9 41 9 31Z" />
-      <path className="meat-bone-center" d="M22 30c0-6 5-11 12-11 6 0 11 5 11 11 0 8-7 14-15 13-5-1-8-6-8-13Z" />
-      <path className="meat-bone-shine" d="M18 22c4-5 9-7 16-7" />
-    </svg>
-  )
-}
-
-function WheatIcon() {
-  return (
-    <svg aria-hidden="true" className="wheat-icon" viewBox="0 0 64 64">
-      <path className="wheat-stem" d="M32 56V13" />
-      <path className="wheat-grain" d="M31 19c-9-2-14 2-15 10 8 1 14-2 15-10Z" />
-      <path className="wheat-grain" d="M33 18c9-3 15 1 17 9-8 2-14-1-17-9Z" />
-      <path className="wheat-grain" d="M31 30c-8-1-14 3-15 11 8 1 13-3 15-11Z" />
-      <path className="wheat-grain" d="M33 29c8-2 14 2 16 10-8 2-13-2-16-10Z" />
-      <path className="wheat-grain" d="M32 41c-7 0-12 4-13 11 7 0 12-4 13-11Z" />
-      <path className="wheat-grain" d="M34 40c7-1 12 3 14 10-7 1-12-3-14-10Z" />
-    </svg>
-  )
-}
-
-function FluidMarkerIcon() {
-  return (
-    <svg aria-hidden="true" className="fluid-marker-icon" viewBox="0 0 64 64">
-      <path className="fluid-drop" d="M32 8c12 15 18 26 18 35 0 10-8 17-18 17s-18-7-18-17c0-9 6-20 18-35Z" />
-      <path className="fluid-wave" d="M18 43c6 4 12 4 18 0s11-4 15 0" />
-      <path className="fluid-shine" d="M25 26c-3 5-4 10-3 15" />
-    </svg>
-  )
-}
-
-function PlantMarkerIcon() {
-  return (
-    <svg aria-hidden="true" className="plant-marker-icon" viewBox="0 0 64 64">
-      <path className="plant-stem" d="M32 55V24" />
-      <path className="plant-leaf left" d="M31 33c-11-1-18-7-20-17 11-1 18 5 20 17Z" />
-      <path className="plant-leaf right" d="M33 28c11-3 19 1 23 11-11 3-19-1-23-11Z" />
-      <circle className="plant-seed" cx="32" cy="18" r="6" />
-    </svg>
-  )
-}
-
 function MealIcon() {
-  return (
-    <svg
-      aria-hidden="true"
-      className="meal-icon"
-      viewBox="0 0 64 64"
-    >
-      <circle className="meal-ring" cx="32" cy="32" r="28" />
-      <circle className="meal-well" cx="32" cy="32" r="23" />
-      <path
-        className="meal-fork"
-        d="M21 17v13m6-13v13m6-13v13M21 30c0 5 3 8 9 8v13"
-      />
-      <path
-        className="meal-knife"
-        d="M43 17c6 7 7 19 1 28v7"
-      />
-    </svg>
-  )
+  return <Art name="meal" />
 }
-
 function PantryIcon() {
-  return (
-    <svg aria-hidden="true" className="pantry-icon" viewBox="0 0 70 70">
-      <path
-        className="pantry-frame"
-        d="M16 61V15c0-4 3-7 7-7h26c4 0 7 3 7 7v46H16Z"
-      />
-      <path
-        className="pantry-door"
-        d="M24 61V18c0-3 2-5 5-5h20c3 0 5 2 5 5v43H24Z"
-      />
-      <path className="pantry-shelf" d="M29 27h20M29 39h20M29 51h20" />
-      <circle className="pantry-knob" cx="47" cy="35" r="3" />
-      <path className="pantry-base" d="M12 61h50" />
-    </svg>
-  )
+  return <Art name="pantry" />
 }
-
 function BodyIcon() {
-  return (
-    <svg aria-hidden="true" className="body-icon" viewBox="0 0 64 72">
-      <circle className="body-head" cx="32" cy="16" r="9" />
-      <path
-        className="body-shape"
-        d="M16 63V48c0-12 7-21 16-21s16 9 16 21v15H16Z"
-      />
-      <path className="body-neck" d="M24 31c2 4 5 6 8 6s6-2 8-6" />
-      <path
-        className="body-heart"
-        d="M32 53c-6-5-10-8-10-13 0-4 3-7 7-7 2 0 4 1 5 3 1-2 3-3 5-3 4 0 7 3 7 7 0 5-4 8-14 13Z"
-      />
-      <path className="body-spine" d="M32 54v5" />
-    </svg>
-  )
+  return <Art name="body" />
 }
-
 function BristolTypeShape({ type }) {
-  const meta = getBristolType(type)
-  const shapeCounts = {
-    1: 6,
-    2: 5,
-    3: 4,
-    4: 1,
-    5: 6,
-    6: 7,
-    7: 5,
-  }
-  return (
-    <span className={`bristol-shape ${meta.className}`} aria-hidden="true">
-      {Array.from({ length: shapeCounts[type] ?? 3 }).map((_, index) => (
-        <span key={index} />
-      ))}
-    </span>
-  )
+  return <Art className="stool-art" name={'stool' + (type || 4)} />
 }
-
 function ScoreAllocator({ help, label, onChange, value }) {
   return (
     <label className="score-allocator">
@@ -4934,7 +5131,9 @@ function BristolPicker({ logBowelEvent, onClose }) {
                 />
                 <MechanicsChoiceGroup
                   label="Breath/relaxation helped"
-                  onChange={(value) => updateMechanics('breathRelaxation', value)}
+                  onChange={(value) =>
+                    updateMechanics('breathRelaxation', value)
+                  }
                   options={BREATH_RELAXATION_OPTIONS}
                   value={mechanics.breathRelaxation}
                 />
@@ -5026,6 +5225,7 @@ function BristolPicker({ logBowelEvent, onClose }) {
 }
 
 function bodyEventKindLabel(kind) {
+  if (kind === 'wellbeing') return 'Mind & energy'
   if (kind === 'hunger') return 'Hunger'
   if (kind === 'energy') return 'Energy'
   if (kind === 'workout') return 'Workout'
@@ -5126,7 +5326,8 @@ function Glp1SupportCard({
               <span>
                 <strong>{event.medication}</strong>
                 <small>
-                  {event.dose || 'dose'}{event.site ? `, ${event.site}` : ''}
+                  {event.dose || 'dose'}
+                  {event.site ? `, ${event.site}` : ''}
                 </small>
               </span>
               <button
@@ -5153,7 +5354,11 @@ function PcosContextPicker({ logPcosContextEvent, setMode }) {
   const [irregularityNote, setIrregularityNote] = useState('')
   const [notes, setNotes] = useState('')
   const hasContext =
-    periodActive || phase || symptoms.length || irregularityNote.trim() || notes.trim()
+    periodActive ||
+    phase ||
+    symptoms.length ||
+    irregularityNote.trim() ||
+    notes.trim()
 
   return (
     <div className="body-event-picker pcos-checkin-picker">
@@ -5178,7 +5383,10 @@ function PcosContextPicker({ logPcosContextEvent, setMode }) {
       />
       <label>
         <span>Approximate phase, if useful</span>
-        <select onChange={(event) => setPhase(event.target.value)} value={phase}>
+        <select
+          onChange={(event) => setPhase(event.target.value)}
+          value={phase}
+        >
           {PCOS_PHASES.map((option) => (
             <option key={option.id} value={option.id}>
               {option.label}
@@ -5265,9 +5473,7 @@ function BodyEventPicker({
             onClick={() => setMode('hunger')}
             type="button"
           >
-            <span aria-hidden="true" className="body-event-mark">
-              H
-            </span>
+            <Art name="bread" />
             <strong>Hunger</strong>
           </button>
           <button
@@ -5275,9 +5481,7 @@ function BodyEventPicker({
             onClick={() => setMode('energy')}
             type="button"
           >
-            <span aria-hidden="true" className="body-event-mark">
-              E
-            </span>
+            <Art name="sunrise" />
             <strong>Energy level</strong>
           </button>
           <button
@@ -5285,9 +5489,7 @@ function BodyEventPicker({
             onClick={() => setMode('workout')}
             type="button"
           >
-            <span aria-hidden="true" className="body-event-mark workout">
-              W
-            </span>
+            <Art name="boots" />
             <strong>Workout</strong>
           </button>
           <button
@@ -5295,7 +5497,7 @@ function BodyEventPicker({
             onClick={() => setMode('bowel')}
             type="button"
           >
-            <BodyIcon />
+            <Art name="stool4" />
             <strong>Bowel movement</strong>
           </button>
           <button
@@ -5303,9 +5505,7 @@ function BodyEventPicker({
             onClick={() => setMode('craving')}
             type="button"
           >
-            <span aria-hidden="true" className="body-event-mark">
-              C
-            </span>
+            <Art name="citrus" />
             <strong>Craving</strong>
           </button>
           {glp1Enabled && (
@@ -5314,9 +5514,7 @@ function BodyEventPicker({
               onClick={() => setMode('glp1Symptom')}
               type="button"
             >
-              <span aria-hidden="true" className="body-event-mark glp1">
-                G
-              </span>
+              <Art name="health" />
               <strong>GLP-1 note</strong>
             </button>
           )}
@@ -5326,9 +5524,7 @@ function BodyEventPicker({
               onClick={() => setMode('pcosContext')}
               type="button"
             >
-              <span aria-hidden="true" className="body-event-mark pcos">
-                P
-              </span>
+              <Art name="moon4" />
               <strong>PCOS context</strong>
             </button>
           )}
@@ -5512,7 +5708,11 @@ function BodyEventPicker({
   )
 }
 
-function BowelTodayTimeline({ deleteBowelEvent, events, updateBowelEventTime }) {
+function BowelTodayTimeline({
+  deleteBowelEvent,
+  events,
+  updateBowelEventTime,
+}) {
   if (!events.length) {
     return (
       <div className="bowel-empty">
@@ -5602,15 +5802,24 @@ function BodyEventTimeline({ deleteBodyEvent, events, updateBodyEventTime }) {
               value={event.time}
             />
             <small>
-              {event.kind === 'craving'
-                ? event.label
-                : event.kind === 'workout'
-                  ? workoutEventSummary(event)
-                : event.kind === 'glp1Symptom'
-                  ? `${event.label} ${event.severity}`
-                  : event.kind === 'pcosContext'
-                    ? pcosCheckinLine(event)
-                  : `${bodyEventKindLabel(event.kind)} ${event.score}/10`}
+              {event.kind === 'wellbeing'
+                ? [
+                    event.hunger != null ? `Hunger ${event.hunger}/10` : '',
+                    event.mood != null ? `Mood ${event.mood}/10` : '',
+                    event.energy != null ? `Energy ${event.energy}/10` : '',
+                    event.stress != null ? `Stress ${event.stress}/10` : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                : event.kind === 'craving'
+                  ? event.label
+                  : event.kind === 'workout'
+                    ? workoutEventSummary(event)
+                    : event.kind === 'glp1Symptom'
+                      ? `${event.label} ${event.severity}`
+                      : event.kind === 'pcosContext'
+                        ? pcosCheckinLine(event)
+                        : `${bodyEventKindLabel(event.kind)} ${event.score}/10`}
               {event.notes ? ` - ${event.notes}` : ''}
             </small>
           </span>
@@ -5628,10 +5837,16 @@ function BodyEventTimeline({ deleteBodyEvent, events, updateBodyEventTime }) {
 }
 
 function BowelDistributionBars({ distribution }) {
-  const max = Math.max(1, ...BRISTOL_TYPE_IDS.map((id) => distribution[id] ?? 0))
+  const max = Math.max(
+    1,
+    ...BRISTOL_TYPE_IDS.map((id) => distribution[id] ?? 0),
+  )
 
   return (
-    <div className="bowel-distribution" aria-label="Bristol appearance distribution">
+    <div
+      className="bowel-distribution"
+      aria-label="Bristol appearance distribution"
+    >
       {BRISTOL_TYPE_IDS.map((id) => {
         const count = distribution[id] ?? 0
         const meta = getBristolType(id)
@@ -5695,7 +5910,9 @@ function ColaStretchCard({ stretch }) {
         <p>{message}</p>
         <small>
           {levelLabels[stretch.level]} marker
-          {stretch.best > 0 ? ` · best ${stretch.best} ${stretch.best === 1 ? 'day' : 'days'}` : ''}
+          {stretch.best > 0
+            ? ` · best ${stretch.best} ${stretch.best === 1 ? 'day' : 'days'}`
+            : ''}
         </small>
       </div>
     </aside>
@@ -5703,8 +5920,20 @@ function ColaStretchCard({ stretch }) {
 }
 
 function summariseBodyEvents(events = []) {
-  const hunger = events.filter((event) => event.kind === 'hunger')
-  const energy = events.filter((event) => event.kind === 'energy')
+  const hunger = events.flatMap((e) =>
+    e.kind === 'hunger'
+      ? [e]
+      : e.kind === 'wellbeing' && e.hunger != null
+        ? [{ score: e.hunger }]
+        : [],
+  )
+  const energy = events.flatMap((e) =>
+    e.kind === 'energy'
+      ? [e]
+      : e.kind === 'wellbeing' && e.energy != null
+        ? [{ score: e.energy }]
+        : [],
+  )
   const workouts = events.filter((event) => event.kind === 'workout')
   const foodNoise = events.filter((event) => event.kind === 'foodNoise')
   const cravings = events.filter((event) => event.kind === 'craving')
@@ -5728,7 +5957,9 @@ function summariseBodyEvents(events = []) {
       0,
     ),
     foodNoiseAverage: avg(foodNoise),
-    cravings: [...new Set(cravings.map((event) => event.label).filter(Boolean))],
+    cravings: [
+      ...new Set(cravings.map((event) => event.label).filter(Boolean)),
+    ],
     glp1Symptoms,
     pcosContexts,
     total: events.length,
@@ -5792,7 +6023,8 @@ function BowelWeekPanel({ pcosEnabled, week }) {
         <span>Hunger {bodySummary.hungerAverage ?? '-'}/10</span>
         <span>Energy {bodySummary.energyAverage ?? '-'}/10</span>
         <span>
-          {bodySummary.workouts.length} workouts · {bodySummary.workoutMinutes} min
+          {bodySummary.workouts.length} workouts · {bodySummary.workoutMinutes}{' '}
+          min
         </span>
         <span>{bodySummary.cravings.length} craving signals</span>
         {bodySummary.glp1Symptoms.length > 0 && (
@@ -5905,6 +6137,9 @@ function FocusRing({ label, target, unit, value }) {
   return (
     <div className="focus-ring" style={{ '--pct': `${percent}%` }}>
       <div>
+        {['Protein', 'Fibre'].includes(label) && (
+          <Art name={label.toLowerCase()} />
+        )}
         <strong>{formatAmount(value, 1)}</strong>
         <span>{unit}</span>
       </div>
@@ -5913,35 +6148,24 @@ function FocusRing({ label, target, unit, value }) {
   )
 }
 
-function CycleMoon({ day, onChange }) {
-  const numericDay = Number(day) || 0
-  const boundedDay = Math.max(0, Math.min(28, numericDay))
-  const percent = percentOf(boundedDay, 28)
-  const phaseClass =
-    boundedDay >= 15 && boundedDay <= 21
-      ? 'full'
-      : boundedDay >= 22
-        ? 'half-waning'
-        : boundedDay >= 8
-          ? 'half-waxing'
-          : 'new'
-
+function CycleMoon({ day, inferred, onChange }) {
   return (
-    <label className="cycle-orb" style={{ '--pct': `${percent}%` }}>
-      <span className={`cycle-moon ${phaseClass}`} aria-hidden="true">
-        <span />
-      </span>
+    <label className="cycle-orb">
+      <Art
+        name={
+          'moon' + Math.min(7, Math.floor((((inferred || 1) - 1) * 8) / 28))
+        }
+      />
       <span className="cycle-day-entry">
         <input
           aria-label="Cycle day"
           inputMode="numeric"
           min="1"
           onChange={(event) => onChange(event.target.value)}
-          placeholder="day"
+          placeholder={String(inferred || 'day')}
           type="number"
           value={day}
         />
-        <small>/ 28</small>
       </span>
       <p>Cycle</p>
     </label>
@@ -5950,9 +6174,9 @@ function CycleMoon({ day, onChange }) {
 
 function WaterGlass({ percent }) {
   return (
-    <div className="water-glass" style={{ '--water': `${percent}%` }}>
-      <span className="water-fill" />
-      <span className="water-shine" />
+    <div className="water-art">
+      <Art name="water" />
+      <progress value={percent} max="100" aria-label="Water target" />
     </div>
   )
 }
@@ -5995,19 +6219,6 @@ function PlantLedger({ plants }) {
 
 function PlantTreeMeter({ plants, target }) {
   const [isOpen, setIsOpen] = useState(false)
-  const applePositions = [
-    [79, 56],
-    [105, 70],
-    [59, 77],
-    [121, 96],
-    [72, 106],
-    [96, 42],
-  ]
-  const appleCount =
-    plants.length > 0
-      ? Math.min(applePositions.length, Math.ceil(plants.length / 5))
-      : 0
-
   return (
     <div className="plant-tree-meter">
       <button
@@ -6017,32 +6228,18 @@ function PlantTreeMeter({ plants, target }) {
         onClick={() => setIsOpen((open) => !open)}
         type="button"
       >
-        <svg aria-hidden="true" className="plant-tree" viewBox="0 0 180 176">
-          <path
-            className="tree-ground"
-            d="M43 151c23 9 72 9 95 0"
-          />
-          <path
-            className="tree-trunk"
-            d="M83 146c5-29 4-56-6-83h27c-10 27-11 54-6 83H83Z"
-          />
-          <path className="tree-branch" d="M91 88c-18-4-31-15-40-31" />
-          <path className="tree-branch" d="M91 82c19-5 34-18 46-39" />
-          <path
-            className="tree-canopy tree-canopy-back"
-            d="M50 94c-29-4-39-42-13-58 8-27 45-27 57-5 24-9 53 10 48 39 23 13 10 49-20 48-14 22-50 20-62-2-12 4-27-4-10-22Z"
-          />
-          <path
-            className="tree-canopy"
-            d="M60 103c-25-12-19-47 7-51 7-22 37-26 51-7 24 2 38 28 24 48 13 22-10 47-34 36-15 18-43 14-51-8-14 2-25-8-27-18 9 3 19 3 30 0Z"
-          />
-          {applePositions.slice(0, appleCount).map(([cx, cy]) => (
-            <g className="tree-apple" key={`${cx}-${cy}`}>
-              <circle cx={cx} cy={cy} r="8" />
-              <path d={`M${cx + 1} ${cy - 8}c5-8 12-7 15-2-5 2-10 2-15 2Z`} />
-            </g>
-          ))}
-        </svg>
+        <Art
+          className="plant-tree"
+          name={
+            !plants.length
+              ? 'bare'
+              : plants.length >= target
+                ? 'fruit'
+                : plants.length >= target / 2
+                  ? 'blossom'
+                  : 'autumn'
+          }
+        />
       </button>
       {isOpen && <PlantLedger plants={plants} />}
     </div>
@@ -6065,123 +6262,111 @@ function PcosFoodContextDialog({ event, onClose, onSave }) {
   const isTreat =
     (Number(event.nutrients?.upfDiscretionaryCaloriesKcal) || 0) > 0
 
-  useEffect(() => {
-    const previousOverflow = document.body.style.overflow
-    const closeOnEscape = (keyEvent) => {
-      if (keyEvent.key === 'Escape') onClose()
-    }
-    document.body.style.overflow = 'hidden'
-    window.addEventListener('keydown', closeOnEscape)
-
-    return () => {
-      document.body.style.overflow = previousOverflow
-      window.removeEventListener('keydown', closeOnEscape)
-    }
-  }, [onClose])
-
-  return createPortal(
-    <div className="modal-backdrop pcos-context-backdrop" role="presentation">
-      <section
-        aria-label={`PCOS context for ${event.name}`}
-        aria-modal="true"
-        className="pcos-context-dialog"
-        role="dialog"
-      >
-        <div className="pcos-context-header">
-          <div>
-            <p className="eyebrow">Optional context</p>
-            <h2>{event.name}</h2>
-            <p>Pattern notes, not judgement.</p>
-          </div>
-          <button aria-label="Close PCOS context" onClick={onClose} type="button">
-            x
-          </button>
+  return (
+    <Dialog
+      label={`PCOS context for ${event.name}`}
+      onClose={onClose}
+      className="pcos-context-dialog"
+    >
+      <div className="pcos-context-header">
+        <div>
+          <p className="eyebrow">Optional context</p>
+          <h2>{event.name}</h2>
+          <p>Pattern notes, not judgement.</p>
         </div>
-        <SelectableChipGroup
-          label="What mainly shaped this food choice?"
-          onChange={setEatingDriver}
-          options={PCOS_EATING_DRIVERS}
-          value={eatingDriver}
-        />
-        <SelectableChipGroup
-          label="What did you notice afterwards?"
-          multiple
-          onChange={setPostMealResponses}
-          options={PCOS_POST_MEAL_RESPONSES}
-          value={postMealResponses}
-        />
-        {isTreat && (
-          <div className="pcos-treat-context">
-            <label>
-              <span>Treat satisfaction</span>
-              <select
-                onChange={(inputEvent) =>
-                  setTreatSatisfactionScore(inputEvent.target.value)
-                }
-                value={treatSatisfactionScore}
-              >
-                <option value="">Not noted</option>
-                {Array.from({ length: 10 }, (_, index) => index + 1).map(
-                  (score) => (
-                    <option key={score} value={score}>
-                      {score}/10
-                    </option>
-                  ),
-                )}
-              </select>
-            </label>
-            <SelectableChipGroup
-              label="Did the craving continue?"
-              onChange={setCravingContinued}
-              options={[
-                { id: 'yes', label: 'Yes' },
-                { id: 'no', label: 'No' },
-              ]}
-              value={cravingContinued}
-            />
-          </div>
-        )}
-        <label className="pcos-context-notes">
-          <span>Anything else worth remembering?</span>
-          <input
-            onChange={(inputEvent) => setNotes(inputEvent.target.value)}
-            placeholder="Optional"
-            type="text"
-            value={notes}
+        <button aria-label="Close PCOS context" onClick={onClose} type="button">
+          x
+        </button>
+      </div>
+      <SelectableChipGroup
+        label="What mainly shaped this food choice?"
+        onChange={setEatingDriver}
+        options={PCOS_EATING_DRIVERS}
+        value={eatingDriver}
+      />
+      <SelectableChipGroup
+        label="What did you notice afterwards?"
+        multiple
+        onChange={setPostMealResponses}
+        options={PCOS_POST_MEAL_RESPONSES}
+        value={postMealResponses}
+      />
+      {isTreat && (
+        <div className="pcos-treat-context">
+          <label>
+            <span>Treat satisfaction</span>
+            <select
+              onChange={(inputEvent) =>
+                setTreatSatisfactionScore(inputEvent.target.value)
+              }
+              value={treatSatisfactionScore}
+            >
+              <option value="">Not noted</option>
+              {Array.from({ length: 10 }, (_, index) => index + 1).map(
+                (score) => (
+                  <option key={score} value={score}>
+                    {score}/10
+                  </option>
+                ),
+              )}
+            </select>
+          </label>
+          <SelectableChipGroup
+            label="Did the craving continue?"
+            onChange={setCravingContinued}
+            options={[
+              { id: 'yes', label: 'Yes' },
+              { id: 'no', label: 'No' },
+            ]}
+            value={cravingContinued}
           />
-        </label>
-        <div className="pcos-context-actions">
-          <button onClick={onClose} type="button">
-            Cancel
-          </button>
-          <button
-            className="primary-action"
-            onClick={() =>
-              onSave({
-                cravingContinued,
-                eatingDriver,
-                notes,
-                postMealResponses,
-                treatSatisfactionScore,
-              })
-            }
-            type="button"
-          >
-            Save context
-          </button>
         </div>
-      </section>
-    </div>,
-    document.body,
+      )}
+      <label className="pcos-context-notes">
+        <span>Anything else worth remembering?</span>
+        <input
+          onChange={(inputEvent) => setNotes(inputEvent.target.value)}
+          placeholder="Optional"
+          type="text"
+          value={notes}
+        />
+      </label>
+      <div className="pcos-context-actions">
+        <button onClick={onClose} type="button">
+          Cancel
+        </button>
+        <button
+          className="primary-action"
+          onClick={() =>
+            onSave({
+              cravingContinued,
+              eatingDriver,
+              notes,
+              postMealResponses,
+              treatSatisfactionScore,
+            })
+          }
+          type="button"
+        >
+          Save context
+        </button>
+      </div>
+    </Dialog>
   )
 }
 
-function DailyEventLedger({ bodyEvents = [], bowelEvents = [], foodEvents = [] }) {
+function DailyEventLedger({
+  bodyEvents = [],
+  bowelEvents = [],
+  foodEvents = [],
+}) {
   const items = [
     ...foodEvents.map((event) => ({ ...event, timelineType: 'food' })),
     ...bodyEvents.map((event) => ({ ...event, timelineType: 'body' })),
     ...bowelEvents.map((event) => ({ ...event, timelineType: 'bowel' })),
-  ].sort((a, b) => `${a.time}${a.timelineType}`.localeCompare(`${b.time}${b.timelineType}`))
+  ].sort((a, b) =>
+    `${a.time}${a.timelineType}`.localeCompare(`${b.time}${b.timelineType}`),
+  )
 
   if (!items.length) {
     return <p className="empty-note">No daily events yet.</p>
@@ -6200,6 +6385,15 @@ function DailyEventLedger({ bodyEvents = [], bowelEvents = [], foodEvents = [] }
       return `GLP-1 · ${event.label} ${event.severity}`
     }
     if (event.kind === 'pcosContext') return pcosCheckinLine(event)
+    if (event.kind === 'wellbeing')
+      return [
+        event.hunger != null ? `Hunger ${event.hunger}/10` : '',
+        event.mood != null ? `Mood ${event.mood}/10` : '',
+        event.energy != null ? `Energy ${event.energy}/10` : '',
+        event.stress != null ? `Stress ${event.stress}/10` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
     return `${bodyEventKindLabel(event.kind)} ${event.score}/10`
   }
 
@@ -6208,7 +6402,10 @@ function DailyEventLedger({ bodyEvents = [], bowelEvents = [], foodEvents = [] }
       <p className="eyebrow">Complete chronology</p>
       <ol aria-label="All daily events in chronological order">
         {items.map((event) => (
-          <li className={`${event.timelineType} ${event.kind ?? event.type}`} key={`${event.timelineType}-${event.id}`}>
+          <li
+            className={`${event.timelineType} ${event.kind ?? event.type}`}
+            key={`${event.timelineType}-${event.id}`}
+          >
             <time>{event.time}</time>
             <span aria-hidden="true" className="ledger-dot" />
             <div>
@@ -6241,7 +6438,9 @@ function VineTimeline({
 }) {
   const [pcosEvent, setPcosEvent] = useState(null)
   if (events.length === 0) {
-    return <p className="empty-note">No food events yet. Start with one note.</p>
+    return (
+      <p className="empty-note">No food events yet. Start with one note.</p>
+    )
   }
 
   return (
@@ -6273,7 +6472,9 @@ function VineTimeline({
                   <small>{event.type}</small>
                 </div>
                 <div className="event-chips">
-                  <span>{formatAmount(event.nutrients.proteinG, 1)}g protein</span>
+                  <span>
+                    {formatAmount(event.nutrients.proteinG, 1)}g protein
+                  </span>
                   <span>{formatAmount(event.nutrients.fibreG, 1)}g fibre</span>
                   {event.satietyScore && (
                     <span>satiation {event.satietyScore}/10</span>
@@ -6292,7 +6493,8 @@ function VineTimeline({
                     const value = Number(event.nutrients?.[stream.id]) || 0
                     return value > 0 ? (
                       <span key={stream.id}>
-                        {formatAmount(value)} {stream.shortLabel.toLowerCase()} kcal
+                        {formatAmount(value)} {stream.shortLabel.toLowerCase()}{' '}
+                        kcal
                       </span>
                     ) : null
                   })}
@@ -6325,7 +6527,10 @@ function VineTimeline({
                   <button onClick={() => editEvent(event)} type="button">
                     Edit
                   </button>
-                  <button onClick={() => openDuplicateEvent(event)} type="button">
+                  <button
+                    onClick={() => openDuplicateEvent(event)}
+                    type="button"
+                  >
                     Duplicate
                   </button>
                   {pcosEnabled && event.type !== 'supplement' && (
@@ -6360,7 +6565,9 @@ function ProgressBar({ label, target, unit = '', value, variant = '' }) {
   const percent = percentOf(value, target)
   const hasTarget = Number(target) > 0
   return (
-    <div className={`progress-wrap ${hasTarget ? 'with-target' : 'tracked-only'} ${variant}`}>
+    <div
+      className={`progress-wrap ${hasTarget ? 'with-target' : 'tracked-only'} ${variant}`}
+    >
       {label && (
         <div className="progress-label">
           <span>{label}</span>
@@ -6385,6 +6592,7 @@ function ProgressBar({ label, target, unit = '', value, variant = '' }) {
 
 function NutrientGroups({
   foodTotals = {},
+  observed,
   nutrients,
   settings,
   supplementTotals = {},
@@ -6410,7 +6618,7 @@ function NutrientGroups({
         ).length
 
         return (
-          <details className="nutrient-group" key={group.id} open>
+          <details className="nutrient-group" key={group.id}>
             <summary>
               <h3>{group.label}</h3>
               <span>
@@ -6421,9 +6629,16 @@ function NutrientGroups({
             </summary>
             <div className="nutrient-bars">
               {groupNutrients.map((nutrient) => {
-                const foodValue = foodTotals[nutrient.id] ?? 0
-                const supplementValue = supplementTotals[nutrient.id] ?? 0
-                const totalValue = Number(totals?.[nutrient.id]) || 0
+                const isObserved = observed
+                  ? Boolean(observed[nutrient.id])
+                  : totals?.[nutrient.id] != null
+                const foodValue = isObserved ? foodTotals[nutrient.id] : null
+                const supplementValue = isObserved
+                  ? supplementTotals[nutrient.id]
+                  : null
+                const totalValue = isObserved
+                  ? Number(totals?.[nutrient.id])
+                  : null
                 const target =
                   targetOverrides[nutrient.id] ??
                   settings.nutrientTargets[nutrient.id]
@@ -6482,6 +6697,58 @@ function NutrientGroups({
         )
       })}
     </div>
+  )
+}
+
+function PortionDialog({ item, onClose, onSave }) {
+  const [amount, setAmount] = useState('1')
+  return (
+    <Dialog
+      label={`Portion for ${item.name}`}
+      onClose={onClose}
+      className="portion-dialog"
+    >
+      <div className="dialog-heading">
+        <div>
+          <p className="eyebrow">A familiar favourite</p>
+          <h2>{item.name}</h2>
+        </div>
+        <button className="text-button" onClick={onClose}>
+          Close ×
+        </button>
+      </div>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (Number(amount) > 0 && Number.isFinite(Number(amount)))
+            onSave(Number(amount))
+        }}
+      >
+        <p>
+          One regular portion is {item.quantity ?? 1} {item.unit ?? 'portion'}.
+          All known nutrition scales with your amount; unknown values stay
+          unknown.
+        </p>
+        <label>
+          <span>How many regular portions?</span>
+          <input
+            autoFocus
+            required
+            type="number"
+            min="0.01"
+            max="1000"
+            step="any"
+            value={amount}
+            onChange={(event) => setAmount(event.target.value)}
+          />
+        </label>
+        <div className="dialog-footer">
+          <button className="primary-action" type="submit">
+            Log this portion ↗
+          </button>
+        </div>
+      </form>
+    </Dialog>
   )
 }
 

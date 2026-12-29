@@ -1,3 +1,4 @@
+import { cycleHistory } from './cycle'
 import {
   BRISTOL_TYPE_IDS,
   bowelEventDetailText,
@@ -46,11 +47,17 @@ import {
 import { ensureDay } from './storage'
 
 const round = (value, digits = 1) => {
+  if (value === null || value === undefined || value === '')
+    return 'not recorded'
   const factor = 10 ** digits
   return Math.round((Number(value) || 0) * factor) / factor
 }
 
+const recordedAmount = (value, digits = 1) =>
+  isKnownNumber(value) ? round(value, digits) : '—'
+
 const alcoholUnitsText = (value) => {
+  if (value === null || value === undefined) return 'not recorded'
   const rounded = round(value)
   return `${rounded} ${rounded === 1 ? 'unit' : 'units'}`
 }
@@ -76,55 +83,38 @@ const calorieStreamLines = (source) => {
   const total = Number(source?.total ?? source?.caloriesKcal) || 0
   const streams = source?.streams ?? source ?? {}
   const streamText = CALORIE_STREAMS.map(
-    (stream) => `- ${stream.label}: ${round(streams[stream.id])} kcal`,
+    (stream) => `- ${stream.label}: ${recordedAmount(streams[stream.id])} kcal`,
   ).join('\n')
 
-  return `- True total calories: ${round(total)} kcal\n${streamText}`
+  return `- True total calories: ${recordedAmount(total)} kcal\n${streamText}`
 }
 
 const energyBalanceText = (value) => {
   const amount = Number(value) || 0
-  if (amount > 0) return `${round(amount)} kcal room in plan`
-  if (amount < 0) return `${round(Math.abs(amount))} kcal above plan`
+  if (amount > 0) return `${recordedAmount(amount)} kcal room in plan`
+  if (amount < 0) return `${recordedAmount(Math.abs(amount))} kcal above plan`
   return 'on plan'
 }
 
 const sortBowelEvents = (events = []) =>
-  [...events].sort((a, b) => `${a.date ?? ''}${a.time}`.localeCompare(`${b.date ?? ''}${b.time}`))
+  [...events].sort((a, b) =>
+    `${a.date ?? ''}${a.time}`.localeCompare(`${b.date ?? ''}${b.time}`),
+  )
 
 const sortBodyEvents = (events = []) =>
-  [...events].sort((a, b) => `${a.date ?? ''}${a.time}`.localeCompare(`${b.date ?? ''}${b.time}`))
+  [...events].sort((a, b) =>
+    `${a.date ?? ''}${a.time}`.localeCompare(`${b.date ?? ''}${b.time}`),
+  )
 
 const sortGlp1DoseEvents = (events = []) =>
-  [...events].sort((a, b) => `${a.date ?? ''}${a.time}`.localeCompare(`${b.date ?? ''}${b.time}`))
+  [...events].sort((a, b) =>
+    `${a.date ?? ''}${a.time}`.localeCompare(`${b.date ?? ''}${b.time}`),
+  )
 
 const resolveNutrients = (settingsOrNutrients) =>
   Array.isArray(settingsOrNutrients)
     ? settingsOrNutrients
     : getNutrients(settingsOrNutrients)
-
-const PRIORITY_NUTRIENT_IDS = [
-  'proteinG',
-  'fibreG',
-  'omega3G',
-  'vitaminAUg',
-  'vitaminDUg',
-  'vitaminEMg',
-  'vitaminCMg',
-  'calciumMg',
-  'ironMg',
-  'magnesiumMg',
-  'zincMg',
-  'potassiumMg',
-  'seleniumUg',
-]
-
-const LIMIT_NUTRIENT_IDS = [
-  'freeSugarG',
-  'saturatedFatG',
-  'transFatG',
-  'sodiumMg',
-]
 
 const SPICE_AND_HERB_PLANTS = new Set([
   'basil',
@@ -165,9 +155,25 @@ const BOTANICAL_EXTRACT_PLANTS = new Set([
   'tea',
 ])
 
+const isKnownNumber = (value) =>
+  typeof value !== 'boolean' &&
+  value !== null &&
+  value !== undefined &&
+  value !== '' &&
+  Number.isFinite(Number(value)) &&
+  Number(value) >= 0
+
 const hasFoodData = (day) => (day?.events ?? []).length > 0
 
-const hasAnyDayData = (day) =>
+export const isMetricObserved = (day, metric) => {
+  if (day?.observations?.[metric] === true) return true
+  if (Number(day?.[metric]) > 0) return true
+  if (metric === 'waterMl') return false
+  return (day?.events ?? []).some((event) => isKnownNumber(event[metric]))
+}
+
+export const hasAnyDayData = (day) =>
+  Boolean(day?.period || day?.cycleDay) ||
   hasFoodData(day) ||
   (day?.bowelEvents ?? []).length > 0 ||
   (day?.bodyEvents ?? []).length > 0 ||
@@ -178,9 +184,9 @@ const hasAnyDayData = (day) =>
     (metric) =>
       getMovementMetricValue(day?.movementRecovery, metric.id) !== null,
   ) ||
-  Number(day?.waterMl) > 0 ||
-  Number(day?.caffeineMg) > 0 ||
-  Number(day?.alcoholUnits) > 0
+  ['waterMl', 'caffeineMg', 'alcoholUnits'].some((metric) =>
+    isMetricObserved(day, metric),
+  )
 
 export const emptyNutrients = (settingsOrNutrients) =>
   resolveNutrients(settingsOrNutrients).reduce((totals, nutrient) => {
@@ -188,49 +194,89 @@ export const emptyNutrients = (settingsOrNutrients) =>
     return totals
   }, {})
 
-const averageDayItems = (items, nutrients) => {
-  const divisor = items.length || 1
-  const nutrientAverages = emptyNutrients(nutrients)
-  const foodNutrientAverages = emptyNutrients(nutrients)
-  const supplementNutrientAverages = emptyNutrients(nutrients)
-
-  items.forEach((item) => {
-    nutrients.forEach((nutrient) => {
-      nutrientAverages[nutrient.id] += item.totals.nutrients[nutrient.id] / divisor
-      foodNutrientAverages[nutrient.id] +=
-        item.totals.foodNutrients[nutrient.id] / divisor
-      supplementNutrientAverages[nutrient.id] +=
-        item.totals.supplementNutrients[nutrient.id] / divisor
-    })
-  })
-
+const coverageFor = (items, predicate) => {
+  const observed = items.filter(predicate)
   return {
-    count: items.length,
-    caloriesAverage:
-      items.reduce((sum, item) => sum + item.totals.caloriesConsumed, 0) /
-      divisor,
-    waterAverage:
-      items.reduce((sum, item) => sum + item.totals.waterMl, 0) / divisor,
-    caffeineAverage:
-      items.reduce((sum, item) => sum + item.totals.caffeineMg, 0) / divisor,
-    alcoholAverage:
-      items.reduce((sum, item) => sum + item.totals.alcoholUnits, 0) / divisor,
-    plantServingsAverage:
-      items.reduce((sum, item) => sum + item.totals.plantServings, 0) / divisor,
+    count: observed.length,
+    dates: observed.map((item) => item.date),
+    eligibleDays: items.length,
+    completeDays: observed.filter(
+      (item) => item.day?.completeness === 'complete',
+    ).length,
+  }
+}
+
+const averageObserved = (items, predicate, value) => {
+  const observed = items.filter(predicate)
+  return observed.length
+    ? observed.reduce((sum, item) => sum + value(item), 0) / observed.length
+    : null
+}
+
+export const summarizeDayItems = (items, nutrients) => {
+  const nutrientAverages = {}
+  const foodNutrientAverages = {}
+  const supplementNutrientAverages = {}
+  const nutrientCoverage = {}
+  nutrients.forEach((nutrient) => {
+    const id = nutrient.id
+    const observed = (item) => Boolean(item.totals.observedNutrients[id])
+    nutrientCoverage[id] = coverageFor(items, observed)
+    nutrientAverages[id] = averageObserved(
+      items,
+      observed,
+      (item) => item.totals.nutrients[id],
+    )
+    foodNutrientAverages[id] = averageObserved(
+      items,
+      (item) => item.totals.observedFoodNutrients[id],
+      (item) => item.totals.foodNutrients[id],
+    )
+    supplementNutrientAverages[id] = averageObserved(
+      items,
+      (item) => item.totals.observedSupplementNutrients[id],
+      (item) => item.totals.supplementNutrients[id],
+    )
+  })
+  const metrics = ['waterMl', 'caffeineMg', 'alcoholUnits', 'plantServings']
+  const coverage = Object.fromEntries(
+    metrics.map((metric) => [
+      metric,
+      coverageFor(items, (item) => item.totals.observations[metric]),
+    ]),
+  )
+  coverage.nutrients = nutrientCoverage
+  const metricAverage = (metric) =>
+    averageObserved(
+      items,
+      (item) => item.totals.observations[metric],
+      (item) => item.totals[metric],
+    )
+  return {
+    count: items.filter((item) => hasAnyDayData(item.day)).length,
+    foodDays: items.filter((item) => hasFoodData(item.day)).length,
+    completeDays: items.filter((item) => item.day?.completeness === 'complete')
+      .length,
+    caloriesAverage: nutrientAverages.caloriesKcal,
+    waterAverage: metricAverage('waterMl'),
+    caffeineAverage: metricAverage('caffeineMg'),
+    alcoholAverage: metricAverage('alcoholUnits'),
+    plantServingsAverage: metricAverage('plantServings'),
     nutrientAverages,
     foodNutrientAverages,
     supplementNutrientAverages,
+    coverage,
   }
 }
 
 const dataStatusForDay = (item, currentDate = todayKey()) => {
   if (item.date > currentDate) return 'future / not started'
-  if (item.date === currentDate) {
-    return hasAnyDayData(item.day) ? 'partial day' : 'today / not started'
-  }
-  if (hasFoodData(item.day)) return 'completed logged day'
-  if (hasAnyDayData(item.day)) return 'completed non-food data only'
-  return 'past / no logged data'
+  if (!hasAnyDayData(item.day))
+    return item.date === currentDate
+      ? 'today / not started'
+      : 'past / no logged data'
+  if (item.day?.completeness === 'complete') return 'completed logged day'
+  return hasFoodData(item.day) ? 'partial day' : 'partial / non-food data only'
 }
 
 const dataFlagLines = (daily, currentDate = todayKey()) =>
@@ -295,9 +341,6 @@ Botanical extracts/supplement plants: ${
   categories.botanicalExtracts.length
 } (${plantListLine(categories.botanicalExtracts)})`
 
-const listOrFallback = (items, fallback = 'none flagged') =>
-  items.length ? items.join(', ') : fallback
-
 const nutrientLabel = (nutrients, id) =>
   nutrients.find((nutrient) => nutrient.id === id)?.label ?? id
 
@@ -310,59 +353,73 @@ const buildSteeringSummary = ({
   settings,
   nutrients,
 }) => {
+  const recorded = ['proteinG', 'fibreG']
+    .filter((id) => isKnownNumber(averages[id]))
+    .map(
+      (id) =>
+        `${nutrientLabel(nutrients, id)} ${recordedAmount(averages[id])}g`,
+    )
+  if (waterAverage !== null)
+    recorded.push(`fluids ${recordedAmount(waterAverage)}ml`)
+  if (plantServingsAverage !== null)
+    recorded.push(`plant servings ${recordedAmount(plantServingsAverage)}`)
   const strong = []
   const needs = []
   const limits = []
-
-  if (waterAverage >= settings.waterTargetMl * 0.9) {
-    strong.push('fluids')
-  } else if (waterAverage < settings.waterTargetMl * 0.8) {
-    needs.push('fluids')
+  const compare = (label, value, target, lower = 0.8) => {
+    if (!isKnownNumber(value) || !(Number(target) > 0)) return
+    const proportion = Number(value) / Number(target)
+    if (proportion >= 0.9) strong.push(label)
+    else if (proportion < lower) needs.push(label)
   }
-
-  if (plantServingsAverage >= settings.dailyPlantServingsTarget * 0.9) {
-    strong.push('daily plant servings')
-  } else if (plantServingsAverage < settings.dailyPlantServingsTarget * 0.8) {
-    needs.push('daily plant servings')
+  compare('fluids', waterAverage, settings.waterTargetMl)
+  compare(
+    'daily plant servings',
+    plantServingsAverage,
+    settings.dailyPlantServingsTarget,
+  )
+  if (uniquePlantTarget && uniquePlantCount > 0)
+    compare('plant diversity', uniquePlantCount, uniquePlantTarget, 0.7)
+  for (const id of [
+    'proteinG',
+    'fibreG',
+    'omega3G',
+    'vitaminAUg',
+    'vitaminDUg',
+    'vitaminEMg',
+    'vitaminCMg',
+    'calciumMg',
+    'ironMg',
+    'magnesiumMg',
+    'zincMg',
+    'potassiumMg',
+    'seleniumUg',
+  ]) {
+    compare(
+      nutrientLabel(nutrients, id),
+      averages[id],
+      settings.nutrientTargets?.[id],
+    )
   }
-
-  if (uniquePlantTarget && uniquePlantCount >= uniquePlantTarget * 0.9) {
-    strong.push('plant diversity')
-  } else if (uniquePlantTarget && uniquePlantCount < uniquePlantTarget * 0.7) {
-    needs.push('plant diversity')
-  }
-
-  PRIORITY_NUTRIENT_IDS.forEach((id) => {
-    const target = Number(settings.nutrientTargets[id]) || 0
-    if (!target) return
-    const percent = (Number(averages[id]) || 0) / target
-    const label = nutrientLabel(nutrients, id)
-    if (percent >= 0.9) {
-      strong.push(label)
-    } else if (percent < 0.8) {
-      needs.push(label)
-    }
-  })
-
-  LIMIT_NUTRIENT_IDS.forEach((id) => {
-    const target = Number(settings.nutrientTargets[id]) || 0
-    const value = Number(averages[id]) || 0
-    if (!target && value > 0) {
+  for (const id of ['freeSugarG', 'saturatedFatG', 'transFatG', 'sodiumMg']) {
+    if (!isKnownNumber(averages[id])) continue
+    const target = Number(settings.nutrientTargets?.[id]) || 0
+    const value = Number(averages[id])
+    if (!target && value > 0)
       limits.push(`${nutrientLabel(nutrients, id)} present`)
-      return
-    }
-    if (!target) return
-    const percent = value / target
-    if (percent > 1) {
+    else if (target && value > target)
       limits.push(`${nutrientLabel(nutrients, id)} above reference`)
-    } else if (percent >= 0.85) {
+    else if (target && value >= target * 0.85)
       limits.push(`${nutrientLabel(nutrients, id)} near reference`)
-    }
-  })
-
-  return `Strong signal: ${listOrFallback(strong)}
-Needs steering: ${listOrFallback(needs)}
-Limit nutrients to watch: ${listOrFallback(limits)}`
+  }
+  const comparisonList = (items) =>
+    items.length ? items.join(', ') : 'no observed comparisons to flag'
+  return `Recorded averages/totals: ${recorded.length ? recorded.join(', ') : 'not enough recorded values yet'}.
+Plant names recorded: ${uniquePlantCount}.
+Strong signal (recorded amounts near your chosen references): ${comparisonList(strong)}
+Needs steering (recorded amounts below your chosen references): ${comparisonList(needs)}
+Limit nutrients to watch: ${comparisonList(limits)}
+These describe logged entries, not necessarily full intake. Missing and incomplete days cannot establish a nutrient shortfall; use the coverage and day-status notes before offering advice.`
 }
 
 export const getDayTotals = (day, settingsOrNutrients) => {
@@ -370,6 +427,10 @@ export const getDayTotals = (day, settingsOrNutrients) => {
   const totals = emptyNutrients(nutrients)
   const foodNutrients = emptyNutrients(nutrients)
   const supplementNutrients = emptyNutrients(nutrients)
+  const observedNutrients = {}
+  const observedFoodNutrients = {}
+  const observedSupplementNutrients = {}
+  const nutrientCompleteness = {}
   let plantServings = 0
   let eventCaffeineMg = 0
   let eventAlcoholUnits = 0
@@ -377,7 +438,14 @@ export const getDayTotals = (day, settingsOrNutrients) => {
 
   ;(day?.events ?? []).forEach((event) => {
     nutrients.forEach((nutrient) => {
-      const value = Number(event.nutrients?.[nutrient.id]) || 0
+      const known = isKnownNumber(event.nutrients?.[nutrient.id])
+      const value = known ? Number(event.nutrients[nutrient.id]) : 0
+      if (known) {
+        observedNutrients[nutrient.id] = true
+        if (event.type === 'supplement')
+          observedSupplementNutrients[nutrient.id] = true
+        else observedFoodNutrients[nutrient.id] = true
+      }
       totals[nutrient.id] += value
       if (event.type === 'supplement') {
         supplementNutrients[nutrient.id] += value
@@ -395,11 +463,32 @@ export const getDayTotals = (day, settingsOrNutrients) => {
   })
 
   const bodyEvents = sortBodyEvents(day?.bodyEvents ?? [])
+  nutrients.forEach(({ id }) => {
+    const events = day?.events ?? []
+    nutrientCompleteness[id] = {
+      knownEvents: events.filter((event) =>
+        isKnownNumber(event.nutrients?.[id]),
+      ).length,
+      totalEvents: events.length,
+    }
+  })
 
   return {
     nutrients: totals,
     foodNutrients,
     supplementNutrients,
+    observedNutrients,
+    observedFoodNutrients,
+    observedSupplementNutrients,
+    nutrientCompleteness,
+    observations: {
+      waterMl: isMetricObserved(day, 'waterMl'),
+      caffeineMg: isMetricObserved(day, 'caffeineMg'),
+      alcoholUnits: isMetricObserved(day, 'alcoholUnits'),
+      plantServings: (day?.events ?? []).some((event) =>
+        isKnownNumber(event.plantServings),
+      ),
+    },
     plantServings,
     uniquePlants: [...uniquePlants].sort(),
     waterMl: Number(day?.waterMl) || 0,
@@ -436,64 +525,42 @@ export const getWeekSummary = (days, settings, dateKey) => {
   const nutrients = getNutrients(settings)
   const currentDate = todayKey()
   const dateKeys = getWeekDates(dateKey)
-  const daily = dateKeys.map((key, index) => {
-    const day = days[key]
-    const totals = getDayTotals(day, nutrients)
-    return {
-      date: key,
-      weekday: WEEKDAY_KEYS[index],
-      day,
-      totals,
-      calorieTarget: getTargetForDate(days, settings, key),
-    }
-  })
-  const completedLoggedDays = daily.filter(
-    (item) => item.date < currentDate && hasFoodData(item.day),
+  const daily = dateKeys.map((key, index) => ({
+    date: key,
+    weekday: WEEKDAY_KEYS[index],
+    day: days[key],
+    totals: getDayTotals(days[key], nutrients),
+    calorieTarget: getTargetForDate(days, settings, key),
+  }))
+  const eligible = daily.filter((item) => item.date <= currentDate)
+  const completedLoggedDays = eligible.filter(
+    (item) => item.date < currentDate && item.day?.completeness === 'complete',
   )
-  const todayLoggedDays = daily.filter(
-    (item) => item.date === currentDate && hasFoodData(item.day),
-  )
-  const toDateLoggedDays = daily.filter(
-    (item) => item.date <= currentDate && hasFoodData(item.day),
-  )
+  const todayLoggedDay =
+    eligible.find(
+      (item) => item.date === currentDate && hasAnyDayData(item.day),
+    ) ?? null
+  const toDateLoggedDays = eligible.filter((item) => hasAnyDayData(item.day))
   const futureDays = daily.filter((item) => item.date > currentDate)
-  const completedMetrics = averageDayItems(completedLoggedDays, nutrients)
-  const toDateMetrics = averageDayItems(toDateLoggedDays, nutrients)
-  const projectionMetrics = toDateMetrics.count
-    ? toDateMetrics
-    : completedMetrics
+  const completedMetrics = summarizeDayItems(completedLoggedDays, nutrients)
+  const toDateMetrics = summarizeDayItems(eligible, nutrients)
+  // Extrapolation only uses days the user has explicitly marked complete.
+  const projectionMetrics = completedMetrics
   const futurePlannedBudget = futureDays.reduce(
     (sum, item) => sum + item.calorieTarget,
     0,
   )
-
   const weeklyBudget = daily.reduce((sum, item) => sum + item.calorieTarget, 0)
-  const caloriesConsumed = daily.reduce(
+  const caloriesConsumed = eligible.reduce(
     (sum, item) => sum + item.totals.caloriesConsumed,
     0,
   )
-  const uniquePlants = new Set()
-  const nutrientAverages = emptyNutrients(nutrients)
-  const foodNutrientAverages = emptyNutrients(nutrients)
-  const supplementNutrientAverages = emptyNutrients(nutrients)
-  const bowelEvents = []
-  const bodyEvents = []
-  const glp1Doses = []
-
-  daily.forEach((item) => {
-    item.totals.uniquePlants.forEach((plant) => uniquePlants.add(plant))
-    bowelEvents.push(...item.totals.bowelEvents)
-    bodyEvents.push(...item.totals.bodyEvents)
-    glp1Doses.push(...item.totals.glp1Doses)
-    nutrients.forEach((nutrient) => {
-      nutrientAverages[nutrient.id] += item.totals.nutrients[nutrient.id] / 7
-      foodNutrientAverages[nutrient.id] +=
-        item.totals.foodNutrients[nutrient.id] / 7
-      supplementNutrientAverages[nutrient.id] +=
-        item.totals.supplementNutrients[nutrient.id] / 7
-    })
-  })
-
+  const uniquePlants = new Set(
+    eligible.flatMap((item) => item.totals.uniquePlants),
+  )
+  const bowelEvents = eligible.flatMap((item) => item.totals.bowelEvents)
+  const bodyEvents = eligible.flatMap((item) => item.totals.bodyEvents)
+  const glp1Doses = eligible.flatMap((item) => item.totals.glp1Doses)
   return {
     dateKeys,
     label: formatWeekRange(dateKey),
@@ -503,7 +570,7 @@ export const getWeekSummary = (days, settings, dateKey) => {
     caloriesRemaining: weeklyBudget - caloriesConsumed,
     currentDate,
     completedLoggedDays,
-    todayLoggedDay: todayLoggedDays[0] ?? null,
+    todayLoggedDay,
     toDateLoggedDays,
     futureDays,
     completedMetrics,
@@ -517,30 +584,40 @@ export const getWeekSummary = (days, settings, dateKey) => {
       weekday: item.weekday,
       status: dataStatusForDay(item, currentDate),
     })),
+    coverage: toDateMetrics.coverage,
     waterAverage: toDateMetrics.waterAverage,
-    caffeineTotal: daily.reduce((sum, item) => sum + item.totals.caffeineMg, 0),
+    caffeineTotal: eligible.reduce(
+      (sum, item) => sum + item.totals.caffeineMg,
+      0,
+    ),
     caffeineAverage: toDateMetrics.caffeineAverage,
-    alcoholTotal: daily.reduce(
-      (sum, item) => sum + item.totals.alcoholUnits,
+    alcoholTotal: eligible.reduce(
+      (sum, item) =>
+        sum + item.totals.observations.alcoholUnits
+          ? item.totals.alcoholUnits
+          : null,
       0,
     ),
     alcoholAverage: toDateMetrics.alcoholAverage,
-    plantServingsTotal: daily.reduce(
+    plantServingsTotal: eligible.reduce(
       (sum, item) => sum + item.totals.plantServings,
       0,
     ),
+    plantServingsAverage: toDateMetrics.plantServingsAverage,
     uniquePlants: [...uniquePlants].sort(),
     nutrientAverages: toDateMetrics.nutrientAverages,
     foodNutrientAverages: toDateMetrics.foodNutrientAverages,
     supplementNutrientAverages: toDateMetrics.supplementNutrientAverages,
-    fullWeekNutrientAverages: nutrientAverages,
-    fullWeekFoodNutrientAverages: foodNutrientAverages,
-    fullWeekSupplementNutrientAverages: supplementNutrientAverages,
+    fullWeekNutrientAverages: toDateMetrics.nutrientAverages,
+    fullWeekFoodNutrientAverages: toDateMetrics.foodNutrientAverages,
+    fullWeekSupplementNutrientAverages:
+      toDateMetrics.supplementNutrientAverages,
     bowelEvents: sortBowelEvents(bowelEvents),
     bowelDistribution: createBowelDistribution(bowelEvents),
     mostCommonBowelType: getMostCommonBowelType(bowelEvents),
-    daysWithBowelEntries: daily.filter((item) => item.totals.bowelEvents.length)
-      .length,
+    daysWithBowelEntries: eligible.filter(
+      (item) => item.totals.bowelEvents.length,
+    ).length,
     bodyEvents: sortBodyEvents(bodyEvents),
     glp1Doses: sortGlp1DoseEvents(glp1Doses),
   }
@@ -550,95 +627,61 @@ export const getMonthSummary = (days, settings, monthKey) => {
   const nutrients = getNutrients(settings)
   const currentDate = todayKey()
   const dateKeys = getMonthDates(monthKey)
-  const existing = dateKeys.map((date) => ({
-    date,
-    day: ensureDay(days, date, settings),
-  }))
-  const eventDays = existing.filter(
-    (item) => item.date <= currentDate && item.day.events?.length,
+  const existing = dateKeys.map((date) => {
+    const day = ensureDay(days, date, settings)
+    return { date, day, totals: getDayTotals(day, nutrients) }
+  })
+  const eligible = existing.filter((item) => item.date <= currentDate)
+  const metrics = summarizeDayItems(eligible, nutrients)
+  const uniquePlants = new Set(
+    eligible.flatMap((item) => item.totals.uniquePlants),
   )
-  const averageDays = eventDays.length ? eventDays : []
-  const divisor = averageDays.length || 1
-  const nutrientAverages = emptyNutrients(nutrients)
-  const foodNutrientAverages = emptyNutrients(nutrients)
-  const supplementNutrientAverages = emptyNutrients(nutrients)
-  const uniquePlants = new Set()
-  const bowelEvents = []
-  const bodyEvents = []
-  const glp1Doses = []
-
-  averageDays.forEach((item) => {
-    const totals = getDayTotals(item.day, nutrients)
-    nutrients.forEach((nutrient) => {
-      nutrientAverages[nutrient.id] += totals.nutrients[nutrient.id] / divisor
-      foodNutrientAverages[nutrient.id] +=
-        totals.foodNutrients[nutrient.id] / divisor
-      supplementNutrientAverages[nutrient.id] +=
-        totals.supplementNutrients[nutrient.id] / divisor
-    })
-    totals.uniquePlants.forEach((plant) => uniquePlants.add(plant))
-  })
-
-  existing.forEach((item) => {
-    const totals = getDayTotals(item.day, nutrients)
-    bowelEvents.push(...totals.bowelEvents)
-    bodyEvents.push(...totals.bodyEvents)
-    glp1Doses.push(...totals.glp1Doses)
-  })
-
+  const bowelEvents = eligible.flatMap((item) => item.totals.bowelEvents)
+  const bodyEvents = eligible.flatMap((item) => item.totals.bodyEvents)
+  const glp1Doses = eligible.flatMap((item) => item.totals.glp1Doses)
+  const targetDays = eligible.length ? eligible : existing
   const calorieTargetAverage =
-    (averageDays.length ? averageDays : existing).reduce(
+    targetDays.reduce(
       (sum, item) => sum + getTargetForDate(days, settings, item.date),
       0,
-    ) / ((averageDays.length ? averageDays : existing).length || 1)
-
+    ) / (targetDays.length || 1)
   return {
     label: formatMonth(monthKey),
     dateKeys,
-    eventDays: eventDays.length,
+    eventDays: metrics.foodDays,
+    observedDays: metrics.count,
+    completeDays: metrics.completeDays,
+    coverage: metrics.coverage,
     dataFlags: existing.map((item) => ({
       date: item.date,
       weekday: getWeekdayKey(item.date),
       status: dataStatusForDay(item, currentDate),
     })),
-    nutrientAverages,
-    foodNutrientAverages,
-    supplementNutrientAverages,
+    nutrientAverages: metrics.nutrientAverages,
+    foodNutrientAverages: metrics.foodNutrientAverages,
+    supplementNutrientAverages: metrics.supplementNutrientAverages,
     uniquePlants: [...uniquePlants].sort(),
-    waterAverage:
-      averageDays.reduce(
-        (sum, item) => sum + getDayTotals(item.day, nutrients).waterMl,
-        0,
-      ) / divisor,
-    caffeineTotal: existing.reduce(
-      (sum, item) => sum + getDayTotals(item.day, nutrients).caffeineMg,
+    waterAverage: metrics.waterAverage,
+    caffeineTotal: eligible.reduce(
+      (sum, item) => sum + item.totals.caffeineMg,
       0,
     ),
-    caffeineAverage:
-      averageDays.reduce(
-        (sum, item) => sum + getDayTotals(item.day, nutrients).caffeineMg,
-        0,
-      ) / divisor,
-    alcoholTotal: existing.reduce(
-      (sum, item) => sum + getDayTotals(item.day, nutrients).alcoholUnits,
+    caffeineAverage: metrics.caffeineAverage,
+    alcoholTotal: eligible.reduce(
+      (sum, item) =>
+        sum + item.totals.observations.alcoholUnits
+          ? item.totals.alcoholUnits
+          : null,
       0,
     ),
-    alcoholAverage:
-      averageDays.reduce(
-        (sum, item) => sum + getDayTotals(item.day, nutrients).alcoholUnits,
-        0,
-      ) / divisor,
-    plantServingsAverage:
-      averageDays.reduce(
-        (sum, item) => sum + getDayTotals(item.day, nutrients).plantServings,
-        0,
-      ) / divisor,
+    alcoholAverage: metrics.alcoholAverage,
+    plantServingsAverage: metrics.plantServingsAverage,
     calorieTargetAverage,
     bowelEvents: sortBowelEvents(bowelEvents),
     bowelDistribution: createBowelDistribution(bowelEvents),
     mostCommonBowelType: getMostCommonBowelType(bowelEvents),
-    daysWithBowelEntries: existing.filter(
-      (item) => getDayTotals(item.day, nutrients).bowelEvents.length,
+    daysWithBowelEntries: eligible.filter(
+      (item) => item.totals.bowelEvents.length,
     ).length,
     bodyEvents: sortBodyEvents(bodyEvents),
     glp1Doses: sortGlp1DoseEvents(glp1Doses),
@@ -651,19 +694,24 @@ const nutrientLines = (
   nutrients = NUTRIENTS,
   targetOverrides = {},
 ) =>
-  [...nutrients].sort((a, b) => {
-    if (a.id === 'caloriesKcal') return 1
-    if (b.id === 'caloriesKcal') return -1
-    return 0
-  }).map((nutrient) => {
-    const value = round(totals[nutrient.id])
-    const target = round(targetOverrides[nutrient.id] ?? targets[nutrient.id])
-    if (!target) {
-      return `- ${nutrient.label}: ${value}${nutrient.unit}`
-    }
-    const percent = target ? Math.round((value / target) * 100) : 0
-    return `- ${nutrient.label}: ${value}${nutrient.unit} / ${target}${nutrient.unit} (${percent}%)`
-  }).join('\n')
+  [...nutrients]
+    .sort((a, b) => {
+      if (a.id === 'caloriesKcal') return 1
+      if (b.id === 'caloriesKcal') return -1
+      return 0
+    })
+    .map((nutrient) => {
+      if (!isKnownNumber(totals[nutrient.id]))
+        return `- ${nutrient.label}: not recorded`
+      const value = round(totals[nutrient.id])
+      const target = round(targetOverrides[nutrient.id] ?? targets[nutrient.id])
+      if (!target) {
+        return `- ${nutrient.label}: ${value}${nutrient.unit}`
+      }
+      const percent = target ? Math.round((value / target) * 100) : 0
+      return `- ${nutrient.label}: ${value}${nutrient.unit} / ${target}${nutrient.unit} (${percent}%)`
+    })
+    .join('\n')
 
 const bowelEventLines = (events = []) =>
   sortBowelEvents(events)
@@ -679,10 +727,17 @@ const bowelEventLines = (events = []) =>
 
 const bodyEventLabel = (event) => {
   const notes = event.notes ? ` (${event.notes})` : ''
+  if (event.kind === 'wellbeing')
+    return `${
+      ['mood', 'energy', 'stress', 'hunger']
+        .filter((key) => event[key] != null)
+        .map((key) => `${key} ${event[key]}/10`)
+        .join(', ') || 'wellbeing note'
+    }${notes}`
   if (event.kind === 'hunger') return `hunger ${event.score}/10${notes}`
   if (event.kind === 'energy') return `energy ${event.score}/10${notes}`
   if (event.kind === 'workout') {
-    return `workout: ${event.workoutType || 'Workout'}, ${round(
+    return `workout: ${event.workoutType || 'Workout'}, ${recordedAmount(
       event.durationMinutes,
     )} minutes, RPE ${event.rpe}/10${
       event.pilatesSubtype ? `, ${event.pilatesSubtype}` : ''
@@ -709,9 +764,11 @@ const movementRecoveryLines = (movement = {}) => {
     const value = getMovementMetricValue(movement, metric.id)
     return value === null
       ? null
-      : `- ${metric.label}: ${round(value, metric.digits)} ${metric.unit}`
+      : `- ${metric.label}: ${recordedAmount(value, metric.digits)} ${metric.unit}`
   }).filter(Boolean)
-  return lines.length ? lines.join('\n') : '- No movement or recovery metrics logged.'
+  return lines.length
+    ? lines.join('\n')
+    : '- No movement or recovery metrics logged.'
 }
 
 const workoutPerformanceText = (event) => {
@@ -743,7 +800,8 @@ const workoutPerformanceText = (event) => {
   const pilates = event.performance?.pilates
   if (pilates) {
     if (pilates.classLevelType) parts.push(pilates.classLevelType)
-    if (pilates.springsResistance) parts.push(`springs ${pilates.springsResistance}`)
+    if (pilates.springsResistance)
+      parts.push(`springs ${pilates.springsResistance}`)
     if (pilates.instructor) parts.push(`instructor ${pilates.instructor}`)
     if (pilates.performanceNotes) parts.push(pilates.performanceNotes)
   }
@@ -756,15 +814,14 @@ const workoutLines = (events = []) => {
   )
   if (!workouts.length) return '- No workouts logged.'
   return workouts
-    .map(
-      (event) =>
-        `- ${event.date ?? ''} ${event.time} ${event.workoutType}: ${round(
-          event.durationMinutes,
-        )} min, RPE ${event.rpe}/10${
-          event.pilatesSubtype ? `, ${event.pilatesSubtype}` : ''
-        }${workoutPerformanceText(event)}${
-          event.notes ? `; notes: ${event.notes}` : ''
-        }`.trim(),
+    .map((event) =>
+      `- ${event.date ?? ''} ${event.time} ${event.workoutType}: ${recordedAmount(
+        event.durationMinutes,
+      )} min, RPE ${event.rpe}/10${
+        event.pilatesSubtype ? `, ${event.pilatesSubtype}` : ''
+      }${workoutPerformanceText(event)}${
+        event.notes ? `; notes: ${event.notes}` : ''
+      }`.trim(),
     )
     .join('\n')
 }
@@ -772,10 +829,12 @@ const workoutLines = (events = []) => {
 const periodMovementLines = (days, dateKeys) =>
   MOVEMENT_RECOVERY_METRICS.map((metric) => {
     const values = dateKeys
-      .map((date) => getMovementMetricValue(days[date]?.movementRecovery, metric.id))
+      .map((date) =>
+        getMovementMetricValue(days[date]?.movementRecovery, metric.id),
+      )
       .filter((value) => value !== null)
     if (!values.length) return `- ${metric.label}: not logged`
-    return `- ${metric.label}: ${round(
+    return `- ${metric.label}: ${recordedAmount(
       values.reduce((sum, value) => sum + value, 0) / values.length,
       metric.digits,
     )} ${metric.unit} average across ${values.length} logged ${
@@ -863,7 +922,9 @@ const bodyEventSummary = (events = []) => {
       0,
     ),
     foodNoiseAverage: avg(foodNoise),
-    cravings: [...new Set(cravings.map((event) => event.label).filter(Boolean))],
+    cravings: [
+      ...new Set(cravings.map((event) => event.label).filter(Boolean)),
+    ],
     glp1Symptoms,
     pcosContexts,
     counts: {
@@ -897,11 +958,10 @@ const glp1ProfileLine = (settings) => {
 const glp1DoseLines = (doses = []) => {
   if (!doses.length) return '- No GLP-1 dose logged in this period.'
   return sortGlp1DoseEvents(doses)
-    .map(
-      (event) =>
-        `- ${event.date ?? ''} ${event.time} ${event.medication}: ${
-          event.dose || 'dose not set'
-        }${event.site ? `, site ${event.site}` : ''}`.trim(),
+    .map((event) =>
+      `- ${event.date ?? ''} ${event.time} ${event.medication}: ${
+        event.dose || 'dose not set'
+      }${event.site ? `, site ${event.site}` : ''}`.trim(),
     )
     .join('\n')
 }
@@ -949,7 +1009,9 @@ const glp1DailyDoseContextLines = (day, settings, doses = []) => {
     : 'no prior dose logged'
 
   return `Jab day: ${
-    context.dosesToday.length ? 'yes, dose logged today' : 'no logged dose today'
+    context.dosesToday.length
+      ? 'yes, dose logged today'
+      : 'no logged dose today'
   }
 Usual dose day: ${context.usualDoseDay ? 'yes' : 'no'}
 Days since last logged dose: ${
@@ -998,7 +1060,9 @@ const glp1ReportFlags = ({
   ).length
   const symptoms = glp1SymptomEvents(bodyEvents)
   const strongSymptoms = symptoms.filter((event) => event.severity === 'strong')
-  const vomitingEvents = symptoms.filter((event) => event.symptom === 'vomiting')
+  const vomitingEvents = symptoms.filter(
+    (event) => event.symptom === 'vomiting',
+  )
   const typeOneTwo = bowelEvents.filter((event) => Number(event.type) <= 2)
   const waterAverage = average(waterValues)
 
@@ -1012,11 +1076,14 @@ const glp1ReportFlags = ({
 
   if (waterValues.length && waterAverage < settings.waterTargetMl * 0.8) {
     flags.push(
-      `Fluid average below support anchor: ${round(waterAverage)}ml/day against ${settings.waterTargetMl}ml anchor.`,
+      `Fluid average below support anchor: ${recordedAmount(waterAverage)}ml/day against ${settings.waterTargetMl}ml anchor.`,
     )
   }
 
-  if (typeOneTwo.length >= 3 || (bowelEvents.length && typeOneTwo.length / bowelEvents.length >= 0.5)) {
+  if (
+    typeOneTwo.length >= 3 ||
+    (bowelEvents.length && typeOneTwo.length / bowelEvents.length >= 0.5)
+  ) {
     flags.push(
       `Constipation-pattern bowel signal: ${typeOneTwo.length} Type 1-2 events out of ${bowelEvents.length}.`,
     )
@@ -1050,19 +1117,21 @@ const glp1DailySection = (day, totals, settings, days) => {
 Medication profile: ${glp1ProfileLine(settings)}
 Dose context:
 ${glp1DailyDoseContextLines(day, settings, allDoses)}
-Protein floor: ${round(totals.nutrients.proteinG)}g / ${proteinFloor}g
+Protein floor: ${recordedAmount(totals.nutrients.proteinG)}g / ${proteinFloor}g
 Dose logs today:
 ${glp1DoseLines(totals.glp1Doses)}
 Tolerability notes:
 ${glp1SymptomSummaryLines(totals.bodyEvents)}
 Report flags:
 ${glp1ReportFlags({
-    bodyEvents: totals.bodyEvents,
-    bowelEvents: totals.bowelEvents,
-    proteinValues: (day.events ?? []).length ? [totals.nutrients.proteinG] : [],
-    settings,
-    waterValues: (day.events ?? []).length ? [totals.waterMl] : [],
-  })}`
+  bodyEvents: totals.bodyEvents,
+  bowelEvents: totals.bowelEvents,
+  proteinValues: totals.observedNutrients.proteinG
+    ? [totals.nutrients.proteinG]
+    : [],
+  settings,
+  waterValues: totals.observations.waterMl ? [totals.waterMl] : [],
+})}`
 }
 
 const glp1PeriodSection = ({
@@ -1076,8 +1145,9 @@ const glp1PeriodSection = ({
 }) => {
   if (!glp1Enabled(settings)) return ''
   const proteinFloor = glp1ProteinFloor(settings)
-  const metDays = proteinValues.filter((value) => Number(value) >= proteinFloor)
-    .length
+  const metDays = proteinValues.filter(
+    (value) => Number(value) >= proteinFloor,
+  ).length
   const doseDates = new Set(doses.map((event) => event.date).filter(Boolean))
   return `
 ## GLP-1 Support
@@ -1090,12 +1160,12 @@ Tolerability notes:
 ${glp1SymptomSummaryLines(bodyEvents)}
 Report flags:
 ${glp1ReportFlags({
-    bodyEvents,
-    bowelEvents,
-    proteinValues,
-    settings,
-    waterValues,
-  })}`
+  bodyEvents,
+  bowelEvents,
+  proteinValues,
+  settings,
+  waterValues,
+})}`
 }
 
 const pcosEnabled = (settings) => Boolean(settings.pcos?.enabled)
@@ -1140,8 +1210,12 @@ const pcosFoodContextLines = (events = []) => {
 const pcosCheckinLines = (bodyEvents = []) => {
   const lines = sortBodyEvents(bodyEvents)
     .filter((event) => event.kind === 'pcosContext')
-    .map((event) => `- ${event.date ?? ''} ${event.time} ${pcosCheckinLine(event)}`.trim())
-  return lines.length ? lines.join('\n') : '- No optional PCOS context notes logged.'
+    .map((event) =>
+      `- ${event.date ?? ''} ${event.time} ${pcosCheckinLine(event)}`.trim(),
+    )
+  return lines.length
+    ? lines.join('\n')
+    : '- No optional PCOS context notes logged.'
 }
 
 const pcosDailySection = (day, totals, settings) => {
@@ -1152,9 +1226,13 @@ Scope: coaching context only. No diagnosis, ovulation prediction, fertility scor
 Profile:
 ${pcosProfileLines(settings)}
 Automatic steadiness signals:
-${pcosDaySignalLines(day.events ?? []).map((line) => `- ${line}`).join('\n')}
+${pcosDaySignalLines(day.events ?? [])
+  .map((line) => `- ${line}`)
+  .join('\n')}
 Interpretive notes:
-${pcosDayInsightLines(day.events ?? []).map((line) => `- ${line}`).join('\n')}
+${pcosDayInsightLines(day.events ?? [])
+  .map((line) => `- ${line}`)
+  .join('\n')}
 Optional food context:
 ${pcosFoodContextLines(day.events ?? [])}
 Cycle/symptom context:
@@ -1169,9 +1247,13 @@ Scope: coaching context only. No diagnosis, fertility prediction, scoring, or ca
 Profile:
 ${pcosProfileLines(settings)}
 ${label} automatic signals:
-${pcosPeriodSignalLines(dayRecords).map((line) => `- ${line}`).join('\n')}
+${pcosPeriodSignalLines(dayRecords)
+  .map((line) => `- ${line}`)
+  .join('\n')}
 Pattern interpretation:
-${pcosPeriodInsightLines(dayRecords).map((line) => `- ${line}`).join('\n')}
+${pcosPeriodInsightLines(dayRecords)
+  .map((line) => `- ${line}`)
+  .join('\n')}
 Optional PCOS context notes:
 ${pcosCheckinLines(bodyEvents)}`
 }
@@ -1185,25 +1267,31 @@ const plantListLine = (plants = []) =>
 const REPORT_LENS =
   'Please analyse through a nutrition-first, body-neutral, anti-diet lens. Consider nourishment, movement, recovery, symptoms, energy, digestion, satiation, hunger timing, training context, curiosity, and self-knowledge together. Treat wearable energy estimates as trend context rather than measured metabolism, and avoid weight-loss judgement.'
 
-const reportMetricLines = (metrics, fallback = '- Not enough logged days yet.') => {
+const reportMetricLines = (
+  metrics,
+  fallback = '- Not enough logged days yet.',
+) => {
   if (!metrics.count) return fallback
 
-  return `- Protein avg: ${round(metrics.nutrientAverages.proteinG)}g/day
-- Fibre avg: ${round(metrics.nutrientAverages.fibreG)}g/day
-- Fluids avg: ${round(metrics.waterAverage)}ml/day
-- Plant servings avg: ${round(metrics.plantServingsAverage)} servings/day
-- Caffeine avg: ${round(metrics.caffeineAverage)}mg/day
+  return `- Protein avg: ${recordedAmount(metrics.nutrientAverages.proteinG)}g/day
+- Fibre avg: ${recordedAmount(metrics.nutrientAverages.fibreG)}g/day
+- Fluids avg: ${recordedAmount(metrics.waterAverage)}ml/day
+- Plant servings avg: ${recordedAmount(metrics.plantServingsAverage)} servings/day
+- Caffeine avg: ${recordedAmount(metrics.caffeineAverage)}mg/day
 - Alcohol avg: ${alcoholUnitsText(metrics.alcoholAverage)}/day
-- Energy context avg: ${round(metrics.caloriesAverage)} kcal/day`
+- Energy context avg: ${recordedAmount(metrics.caloriesAverage)} kcal/day`
 }
 
 const todaySoFarLine = (item) => {
-  if (!item) return '- Today is not part of this report week or has no food data yet.'
-  return `- ${item.weekday} so far: ${round(
-    item.totals.nutrients.proteinG,
-  )}g protein, ${round(
+  if (!item)
+    return '- Today is not part of this report week or has no food data yet.'
+  return `- ${item.weekday} so far: ${recordedAmount(
+    item.totals.observedNutrients.proteinG
+      ? item.totals.nutrients.proteinG
+      : null,
+  )}g protein, ${recordedAmount(
     item.totals.nutrients.fibreG,
-  )}g fibre, ${round(item.totals.waterMl)}ml fluids, ${round(
+  )}g fibre, ${recordedAmount(item.totals.observations.waterMl ? item.totals.waterMl : null)}ml fluids, ${recordedAmount(
     item.totals.caloriesConsumed,
   )} kcal energy context`
 }
@@ -1222,10 +1310,10 @@ const projectionLines = (week) => {
   return `- Projection source: ${week.projectionMetrics.count} logged ${
     week.projectionMetrics.count === 1 ? 'day' : 'days'
   }
-- Projected protein: ${round(week.projectionMetrics.nutrientAverages.proteinG)}g/day
-- Projected fibre: ${round(week.projectionMetrics.nutrientAverages.fibreG)}g/day
-- Projected fluids: ${round(week.projectionMetrics.waterAverage)}ml/day
-- Projected energy context: ${round(week.projectionMetrics.caloriesAverage * 7)} kcal/week`
+- Projected protein: ${recordedAmount(week.projectionMetrics.nutrientAverages.proteinG)}g/day
+- Projected fibre: ${recordedAmount(week.projectionMetrics.nutrientAverages.fibreG)}g/day
+- Projected fluids: ${recordedAmount(week.projectionMetrics.waterAverage)}ml/day
+- Projected energy context: ${recordedAmount(week.projectionMetrics.caloriesAverage === null ? null : week.projectionMetrics.caloriesAverage * 7)} kcal/week`
 }
 
 const timeMinutes = (time = '') => {
@@ -1263,45 +1351,65 @@ const bowelSignalLine = (distribution, total, events = []) => {
   return bowelQualitySignalLine(events)
 }
 
-const periodEvents = (items) =>
-  items.flatMap((item) => item.day?.events ?? [])
+const periodEvents = (items) => items.flatMap((item) => item.day?.events ?? [])
 
 export const buildDailyReport = (day, settings, days = null) => {
   const nutrients = getNutrients(settings)
   const totals = getDayTotals(day, nutrients)
+  const recordedNutrients = Object.fromEntries(
+    nutrients.map(({ id }) => [
+      id,
+      totals.observedNutrients[id] ? totals.nutrients[id] : null,
+    ]),
+  )
+  const recordedFoodNutrients = Object.fromEntries(
+    nutrients.map(({ id }) => [
+      id,
+      totals.observedFoodNutrients[id] ? totals.foodNutrients[id] : null,
+    ]),
+  )
+  const recordedSupplementNutrients = Object.fromEntries(
+    nutrients.map(({ id }) => [
+      id,
+      totals.observedSupplementNutrients[id]
+        ? totals.supplementNutrients[id]
+        : null,
+    ]),
+  )
+  const recordedMetric = (id) => (totals.observations[id] ? totals[id] : null)
   const energyTarget = getEnergyTargetForDay(day, settings)
   const calorieTargets = { caloriesKcal: energyTarget }
   const calorieStreams = calorieStreamTotalsFromEvents(day.events ?? [])
   const plantCategories = collectPlantCategoriesFromEvents(day.events ?? [])
   const steeringSummary = buildSteeringSummary({
-    averages: totals.nutrients,
-    plantServingsAverage: totals.plantServings,
+    averages: recordedNutrients,
+    plantServingsAverage: recordedMetric('plantServings'),
     uniquePlantCount: totals.uniquePlants.length,
     uniquePlantTarget: 0,
-    waterAverage: totals.waterMl,
+    waterAverage: recordedMetric('waterMl'),
     settings,
     nutrients,
   })
   const events = (day.events ?? [])
     .map(
       (event) =>
-        `- ${event.time} ${event.type}: ${event.name} (${round(
+        `- ${event.time} ${event.type}: ${event.name} (${recordedAmount(
           event.nutrients.proteinG,
-        )}g protein, ${round(
-          event.nutrients.fibreG,
-        )}g fibre${
+        )}g protein, ${recordedAmount(event.nutrients.fibreG)}g fibre${
           event.satietyScore ? `, satiation ${event.satietyScore}/10` : ''
         }${
           Number(event.plantServings)
-            ? `, ${round(event.plantServings)} plant servings`
+            ? `, ${recordedAmount(event.plantServings)} plant servings`
             : ''
         }${
-          Number(event.caffeineMg) ? `, ${round(event.caffeineMg)}mg caffeine` : ''
+          Number(event.caffeineMg)
+            ? `, ${recordedAmount(event.caffeineMg)}mg caffeine`
+            : ''
         }${
           Number(event.alcoholUnits)
             ? `, ${alcoholUnitsText(event.alcoholUnits)} alcohol`
             : ''
-        }, ${round(event.nutrients.caloriesKcal)} kcal energy context)${
+        }, ${recordedAmount(event.nutrients.caloriesKcal)} kcal energy context)${
           pcosEnabled(settings) && pcosEventContextLine(event)
             ? ` [PCOS context: ${pcosEventContextLine(event)}]`
             : ''
@@ -1319,21 +1427,20 @@ export const buildDailyReport = (day, settings, days = null) => {
 
 Date: ${formatDate(day.date, { year: 'numeric' })}
 Data status: ${dataStatusForDay({ date: day.date, day })}
-Cycle day: ${day.cycleDay || 'not logged'}
-Protein: ${round(totals.nutrients.proteinG)}g / ${
+Cycle day: ${cycleHistory(days || { [day.date]: day }, day.date).at(day.date).day ?? 'not logged'}
+Period: ${[day.period?.start && 'start',day.period?.flow].filter(Boolean).join(', ') || 'not logged'}
+Protein: ${recordedAmount(recordedNutrients.proteinG)}g / ${
     settings.nutrientTargets.proteinG
   }g
-Fibre: ${round(totals.nutrients.fibreG)}g / ${
-    settings.nutrientTargets.fibreG
-  }g
-Fluids: ${round(totals.waterMl)}ml / ${settings.waterTargetMl}ml
-Plants: ${round(totals.plantServings)} servings, ${
+Fibre: ${recordedAmount(recordedNutrients.fibreG)}g / ${settings.nutrientTargets.fibreG}g
+Fluids: ${recordedAmount(recordedMetric('waterMl'))}ml / ${settings.waterTargetMl}ml
+Plants: ${recordedAmount(recordedMetric('plantServings'))} servings, ${
     totals.uniquePlants.length
   } unique
 Plant foods logged: ${plantListLine(totals.uniquePlants)}
-Caffeine: ${round(totals.caffeineMg)}mg
-Alcohol: ${alcoholUnitsText(totals.alcoholUnits)}
-Energy context: ${round(totals.caloriesConsumed)} / ${energyTarget} kcal
+Caffeine: ${recordedAmount(recordedMetric('caffeineMg'))}mg
+Alcohol: ${alcoholUnitsText(recordedMetric('alcoholUnits'))}
+Energy context: ${recordedAmount(recordedNutrients.caloriesKcal)} / ${energyTarget} kcal
 Calorie stream breakdown:
 ${calorieStreamLines(calorieStreams)}
 
@@ -1374,18 +1481,18 @@ Workouts:
 ${workoutLines(totals.bodyEvents)}
 
 ## Nutrients
-${nutrientLines(totals.nutrients, settings.nutrientTargets, nutrients, calorieTargets)}
+${nutrientLines(recordedNutrients, settings.nutrientTargets, nutrients, calorieTargets)}
 
 ## Food-Only Nutrients
-${nutrientLines(totals.foodNutrients, settings.nutrientTargets, nutrients, calorieTargets)}
+${nutrientLines(recordedFoodNutrients, settings.nutrientTargets, nutrients, calorieTargets)}
 
 ## Supplement-Only Nutrients
 ${nutrientLines(
-    totals.supplementNutrients,
-    settings.nutrientTargets,
-    nutrients,
-    calorieTargets,
-  )}
+  recordedSupplementNutrients,
+  settings.nutrientTargets,
+  nutrients,
+  calorieTargets,
+)}
 
 ## Notes for ChatGPT
 ${REPORT_LENS}
@@ -1411,13 +1518,17 @@ export const buildWeeklyReport = (days, settings, dateKey) => {
   const dayLines = week.daily
     .map(
       (item) =>
-        `- ${item.weekday} ${item.date}: ${round(
-          item.totals.nutrients.proteinG,
-        )}g protein, ${round(item.totals.nutrients.fibreG)}g fibre, ${round(
-          item.totals.waterMl,
-        )}ml fluids, ${round(item.totals.caffeineMg)}mg caffeine, ${round(
-          item.totals.alcoholUnits,
-        )} alcohol units, ${round(item.totals.caloriesConsumed)}/${
+        `- ${item.weekday} ${item.date}: ${recordedAmount(
+          item.totals.observedNutrients.proteinG
+            ? item.totals.nutrients.proteinG
+            : null,
+        )}g protein, ${recordedAmount(item.totals.observedNutrients.fibreG ? item.totals.nutrients.fibreG : null)}g fibre, ${recordedAmount(
+          item.totals.observations.waterMl ? item.totals.waterMl : null,
+        )}ml fluids, ${recordedAmount(item.totals.observations.caffeineMg ? item.totals.caffeineMg : null)}mg caffeine, ${recordedAmount(
+          item.totals.observations.alcoholUnits
+            ? item.totals.alcoholUnits
+            : null,
+        )} alcohol units, ${recordedAmount(item.totals.observedNutrients.caloriesKcal ? item.totals.caloriesConsumed : null)}/${
           item.calorieTarget
         } kcal energy context [${dataStatusForDay(item, week.currentDate)}]`,
     )
@@ -1430,23 +1541,36 @@ export const buildWeeklyReport = (days, settings, dateKey) => {
     : week.bodyEvents.filter((event) => event.kind !== 'pcosContext')
   const bodySummary = bodyEventSummary(reportBodyEvents)
   const bowelTrendLines = bowelTrendInsightLines(week.bowelEvents)
-  const glp1ProteinValues = week.toDateLoggedDays.map(
-    (item) => item.totals.nutrients.proteinG,
-  )
-  const glp1WaterValues = week.toDateLoggedDays.map(
-    (item) => item.totals.waterMl,
-  )
+  const glp1ProteinValues = week.daily
+    .filter(
+      (item) =>
+        item.date <= week.currentDate && item.totals.observedNutrients.proteinG,
+    )
+    .map((item) =>
+      item.totals.observedNutrients.proteinG
+        ? item.totals.nutrients.proteinG
+        : null,
+    )
+  const glp1WaterValues = week.daily
+    .filter(
+      (item) =>
+        item.date <= week.currentDate && item.totals.observations.waterMl,
+    )
+    .map((item) =>
+      item.totals.observations.waterMl ? item.totals.waterMl : null,
+    )
 
   return `# WellFed Weekly Report
 
 Week: ${week.label}
+A dash means not recorded; it does not mean zero.
 Report mode summary: completed logged days are averaged separately from today so far. Future days are flagged, not averaged into week-to-date nutrition.
-Protein average: ${round(week.nutrientAverages.proteinG)}g/day
-Fibre average: ${round(week.nutrientAverages.fibreG)}g/day
-Fluid average: ${round(week.waterAverage)}ml/day
+Protein average: ${recordedAmount(week.nutrientAverages.proteinG)}g/day
+Fibre average: ${recordedAmount(week.nutrientAverages.fibreG)}g/day
+Fluid average: ${recordedAmount(week.waterAverage)}ml/day
 Plants: ${week.uniquePlants.length} unique / ${
     settings.weeklyUniquePlantsTarget
-  } anchor, ${round(week.plantServingsTotal)} servings total
+  } anchor, ${recordedAmount(week.plantServingsTotal)} servings total
 Unique plant list: ${plantListLine(week.uniquePlants)}
 Bowel events: ${week.bowelEvents.length} total, ${
     week.daysWithBowelEntries
@@ -1455,7 +1579,7 @@ Bristol appearance distribution: ${bowelDistributionLine(week.bowelDistribution)
 Most common Bristol appearance: ${
     mostCommon ? `Type ${mostCommon.id} (${mostCommon.label})` : 'not logged'
   }
-Body events: hunger ${bodySummary.counts.hunger}, energy ${bodySummary.counts.energy}, workouts ${bodySummary.counts.workout} (${round(bodySummary.workoutMinutes)} minutes), craving signals ${bodySummary.counts.craving}, GLP-1 notes ${bodySummary.counts.glp1Symptom}${pcosEnabled(settings) ? `, PCOS context notes ${bodySummary.counts.pcosContext}` : ''}
+Body events: hunger ${bodySummary.counts.hunger}, energy ${bodySummary.counts.energy}, workouts ${bodySummary.counts.workout} (${recordedAmount(bodySummary.workoutMinutes)} minutes), craving signals ${bodySummary.counts.craving}, GLP-1 notes ${bodySummary.counts.glp1Symptom}${pcosEnabled(settings) ? `, PCOS context notes ${bodySummary.counts.pcosContext}` : ''}
 Average hunger: ${
     bodySummary.hungerAverage === null
       ? 'not logged'
@@ -1467,19 +1591,19 @@ Average energy: ${
       : `${bodySummary.energyAverage}/10`
   }
 Craving signals: ${bodySummary.cravings.length ? bodySummary.cravings.join(', ') : 'none'}
-Caffeine: ${round(week.caffeineTotal)}mg total, ${round(
+Caffeine: ${recordedAmount(week.caffeineTotal)}mg total, ${recordedAmount(
     week.caffeineAverage,
   )}mg/day
 Alcohol: ${alcoholUnitsText(week.alcoholTotal)} total, ${alcoholUnitsText(
     week.alcoholAverage,
   )}/day
-Energy context: ${round(week.caloriesConsumed)} kcal logged / ${
+Energy context: ${recordedAmount(week.caloriesConsumed)} kcal logged / ${
     week.weeklyBudget
   } kcal weekly plan
 Energy plan balance: ${energyBalanceText(week.caloriesRemaining)}
 Calorie stream breakdown:
 ${calorieStreamLines(calorieStreams)}
-Remaining planned energy ${futureDaysLabel(week.futureDays)}: ${round(
+Remaining planned energy ${futureDaysLabel(week.futureDays)}: ${recordedAmount(
     week.futurePlannedBudget,
   )} kcal
 Difference after planned allocations: ${energyBalanceText(
@@ -1507,9 +1631,9 @@ Source confidence note: WellFed can flag partial, future, and no-data days. It d
 ## Plant Diversity Split
 ${plantCategoryLines(plantCategories)}
 ${pcosPeriodSection({
-    bodyEvents: week.bodyEvents,
-    dayRecords: week.daily.map((item) => item.day).filter(Boolean),
-    label: 'Week-to-date',
+  bodyEvents: week.bodyEvents,
+  dayRecords: week.daily.map((item) => item.day).filter(Boolean),
+  label: 'Week-to-date',
   settings,
 })}
 
@@ -1524,14 +1648,14 @@ ${bowelSignalLine(week.bowelDistribution, week.bowelEvents.length, week.bowelEve
 Trend notes:
 ${bowelTrendLines.length ? bowelTrendLines.map((line) => `- ${line}`).join('\n') : '- Not enough evacuation-detail pattern yet.'}
 ${glp1PeriodSection({
-    bodyEvents: week.bodyEvents,
-    bowelEvents: week.bowelEvents,
-    doses: week.glp1Doses,
-    label: 'Week-to-date',
-    proteinValues: glp1ProteinValues,
-    settings,
-    waterValues: glp1WaterValues,
-  })}
+  bodyEvents: week.bodyEvents,
+  bowelEvents: week.bowelEvents,
+  doses: week.glp1Doses,
+  label: 'Week-to-date',
+  proteinValues: glp1ProteinValues,
+  settings,
+  waterValues: glp1WaterValues,
+})}
 
 ## Days
 ${dayLines}
@@ -1541,19 +1665,19 @@ ${nutrientLines(week.nutrientAverages, settings.nutrientTargets, nutrients, calo
 
 ## Food-Only Nutrient Averages
 ${nutrientLines(
-    week.foodNutrientAverages,
-    settings.nutrientTargets,
-    nutrients,
-    calorieTargets,
-  )}
+  week.foodNutrientAverages,
+  settings.nutrientTargets,
+  nutrients,
+  calorieTargets,
+)}
 
 ## Supplement-Only Nutrient Averages
 ${nutrientLines(
-    week.supplementNutrientAverages,
-    settings.nutrientTargets,
-    nutrients,
-    calorieTargets,
-  )}
+  week.supplementNutrientAverages,
+  settings.nutrientTargets,
+  nutrients,
+  calorieTargets,
+)}
 
 ## Notes for ChatGPT
 ${REPORT_LENS}
@@ -1589,25 +1713,31 @@ export const buildMonthlyReport = (days, settings, monthKey) => {
   const bodySummary = bodyEventSummary(reportBodyEvents)
   const bowelTrendLines = bowelTrendInsightLines(month.bowelEvents)
   const loggedMonthItems = month.dateKeys
-    .filter((date) => date <= currentDate && (days[date]?.events ?? []).length)
+    .filter((date) => date <= currentDate)
     .map((date) => ({
       date,
       totals: getDayTotals(days[date], nutrients),
     }))
-  const glp1ProteinValues = loggedMonthItems.map(
-    (item) => item.totals.nutrients.proteinG,
-  )
-  const glp1WaterValues = loggedMonthItems.map((item) => item.totals.waterMl)
+  const glp1ProteinValues = loggedMonthItems
+    .filter((item) => item.totals.observedNutrients.proteinG)
+    .map((item) =>
+      item.totals.observedNutrients.proteinG
+        ? item.totals.nutrients.proteinG
+        : null,
+    )
+  const glp1WaterValues = loggedMonthItems
+    .filter((item) => item.totals.observations.waterMl)
+    .map((item) => item.totals.waterMl)
 
   return `# WellFed Monthly Report
 
 Month: ${month.label}
 Logged food days: ${month.eventDays} / ${month.dateKeys.length}
 Future days excluded from averages: ${futureDaysInMonth.length}
-Protein average: ${round(month.nutrientAverages.proteinG)}g/day
-Fibre average: ${round(month.nutrientAverages.fibreG)}g/day
-Fluid average: ${round(month.waterAverage)}ml/day
-Plant serving average: ${round(month.plantServingsAverage)} per day
+Protein average: ${recordedAmount(month.nutrientAverages.proteinG)}g/day
+Fibre average: ${recordedAmount(month.nutrientAverages.fibreG)}g/day
+Fluid average: ${recordedAmount(month.waterAverage)}ml/day
+Plant serving average: ${recordedAmount(month.plantServingsAverage)} per day
 Unique plants this month: ${month.uniquePlants.length}
 Unique plant list: ${plantListLine(month.uniquePlants)}
 Bowel events: ${month.bowelEvents.length} total, ${
@@ -1617,7 +1747,7 @@ Bristol appearance distribution: ${bowelDistributionLine(month.bowelDistribution
 Most common Bristol appearance: ${
     mostCommon ? `Type ${mostCommon.id} (${mostCommon.label})` : 'not logged'
   }
-Body events: hunger ${bodySummary.counts.hunger}, energy ${bodySummary.counts.energy}, workouts ${bodySummary.counts.workout} (${round(bodySummary.workoutMinutes)} minutes), craving signals ${bodySummary.counts.craving}, GLP-1 notes ${bodySummary.counts.glp1Symptom}${pcosEnabled(settings) ? `, PCOS context notes ${bodySummary.counts.pcosContext}` : ''}
+Body events: hunger ${bodySummary.counts.hunger}, energy ${bodySummary.counts.energy}, workouts ${bodySummary.counts.workout} (${recordedAmount(bodySummary.workoutMinutes)} minutes), craving signals ${bodySummary.counts.craving}, GLP-1 notes ${bodySummary.counts.glp1Symptom}${pcosEnabled(settings) ? `, PCOS context notes ${bodySummary.counts.pcosContext}` : ''}
 Average hunger: ${
     bodySummary.hungerAverage === null
       ? 'not logged'
@@ -1629,13 +1759,13 @@ Average energy: ${
       : `${bodySummary.energyAverage}/10`
   }
 Craving signals: ${bodySummary.cravings.length ? bodySummary.cravings.join(', ') : 'none'}
-Caffeine: ${round(month.caffeineTotal)}mg total, ${round(
+Caffeine: ${recordedAmount(month.caffeineTotal)}mg total, ${recordedAmount(
     month.caffeineAverage,
   )}mg/day
 Alcohol: ${alcoholUnitsText(month.alcoholTotal)} total, ${alcoholUnitsText(
     month.alcoholAverage,
   )}/day
-Average energy plan: ${round(month.calorieTargetAverage)} kcal/day
+Average energy plan: ${recordedAmount(month.calorieTargetAverage)} kcal/day
 Calorie stream breakdown:
 ${calorieStreamLines(calorieStreams)}
 
@@ -1650,9 +1780,9 @@ ${steeringSummary}
 ## Plant Diversity Split
 ${plantCategoryLines(plantCategories)}
 ${pcosPeriodSection({
-    bodyEvents: month.bodyEvents,
-    dayRecords: month.dateKeys.map((date) => days[date]).filter(Boolean),
-    label: 'Month',
+  bodyEvents: month.bodyEvents,
+  dayRecords: month.dateKeys.map((date) => days[date]).filter(Boolean),
+  label: 'Month',
   settings,
 })}
 
@@ -1664,40 +1794,40 @@ ${workoutLines(month.bodyEvents)}
 
 ## Bowel Signal
 ${bowelSignalLine(
-    month.bowelDistribution,
-    month.bowelEvents.length,
-    month.bowelEvents,
-  )}
+  month.bowelDistribution,
+  month.bowelEvents.length,
+  month.bowelEvents,
+)}
 Trend notes:
 ${bowelTrendLines.length ? bowelTrendLines.map((line) => `- ${line}`).join('\n') : '- Not enough evacuation-detail pattern yet.'}
 ${glp1PeriodSection({
-    bodyEvents: month.bodyEvents,
-    bowelEvents: month.bowelEvents,
-    doses: month.glp1Doses,
-    label: 'Month',
-    proteinValues: glp1ProteinValues,
-    settings,
-    waterValues: glp1WaterValues,
-  })}
+  bodyEvents: month.bodyEvents,
+  bowelEvents: month.bowelEvents,
+  doses: month.glp1Doses,
+  label: 'Month',
+  proteinValues: glp1ProteinValues,
+  settings,
+  waterValues: glp1WaterValues,
+})}
 
 ## Nutrient Averages
 ${nutrientLines(month.nutrientAverages, settings.nutrientTargets, nutrients, calorieTargets)}
 
 ## Food-Only Nutrient Averages
 ${nutrientLines(
-    month.foodNutrientAverages,
-    settings.nutrientTargets,
-    nutrients,
-    calorieTargets,
-  )}
+  month.foodNutrientAverages,
+  settings.nutrientTargets,
+  nutrients,
+  calorieTargets,
+)}
 
 ## Supplement-Only Nutrient Averages
 ${nutrientLines(
-    month.supplementNutrientAverages,
-    settings.nutrientTargets,
-    nutrients,
-    calorieTargets,
-  )}
+  month.supplementNutrientAverages,
+  settings.nutrientTargets,
+  nutrients,
+  calorieTargets,
+)}
 
 ## Notes for ChatGPT
 ${REPORT_LENS}
@@ -1713,6 +1843,7 @@ const csvEscape = (value) => {
 }
 
 export const buildCsvExport = (days, settings) => {
+  const cycle = cycleHistory(days, todayKey())
   const nutrients = getNutrients(settings)
   const nutrientHeaders = nutrients.map((nutrient) => nutrient.id)
   const dailyHeaders = [
@@ -1729,6 +1860,7 @@ export const buildCsvExport = (days, settings) => {
     ...nutrientHeaders,
     ...nutrientHeaders.map((key) => `food_${key}`),
     ...nutrientHeaders.map((key) => `supplement_${key}`),
+    'periodStart', 'periodFlow',
   ]
   const dailyRows = Object.values(days)
     .sort((a, b) => a.date.localeCompare(b.date))
@@ -1736,23 +1868,32 @@ export const buildCsvExport = (days, settings) => {
       const totals = getDayTotals(day, nutrients)
       return [
         day.date,
-        day.cycleDay,
+        cycle.at(day.date).day ?? '',
         day.archived,
         day.calorieTarget,
-        totals.waterMl,
-        totals.caffeineMg,
-        totals.alcoholUnits,
-        totals.plantServings,
+        totals.observations.waterMl ? totals.waterMl : '',
+        totals.observations.caffeineMg ? totals.caffeineMg : '',
+        totals.observations.alcoholUnits ? totals.alcoholUnits : '',
+        totals.observations.plantServings ? totals.plantServings : '',
         totals.uniquePlants.length,
         ...MOVEMENT_RECOVERY_METRICS.map(
           (metric) =>
             getMovementMetricValue(day.movementRecovery, metric.id) ?? '',
         ),
-        ...nutrientHeaders.map((key) => round(totals.nutrients[key], 3)),
-        ...nutrientHeaders.map((key) => round(totals.foodNutrients[key], 3)),
         ...nutrientHeaders.map((key) =>
-          round(totals.supplementNutrients[key], 3),
+          totals.observedNutrients[key] ? round(totals.nutrients[key], 3) : '',
         ),
+        ...nutrientHeaders.map((key) =>
+          totals.observedFoodNutrients[key]
+            ? round(totals.foodNutrients[key], 3)
+            : '',
+        ),
+        ...nutrientHeaders.map((key) =>
+          totals.observedSupplementNutrients[key]
+            ? round(totals.supplementNutrients[key], 3)
+            : '',
+        ),
+        day.period?.start ? 'yes' : '', day.period?.flow ?? '',
       ]
     })
 
@@ -1784,15 +1925,19 @@ export const buildCsvExport = (days, settings) => {
         event.satietyScore ?? '',
         (event.plantFoods ?? []).join('; '),
         event.plantServings,
-        event.caffeineMg ?? 0,
-        event.alcoholUnits ?? 0,
+        event.caffeineMg ?? '',
+        event.alcoholUnits ?? '',
         event.pcosContext?.eatingDriver ?? '',
         (event.pcosContext?.postMealResponses ?? []).join('; '),
         event.pcosContext?.treatSatisfactionScore ?? '',
         event.pcosContext?.cravingContinued ?? '',
         event.pcosContext?.notes ?? '',
         event.notes,
-        ...nutrientHeaders.map((key) => round(event.nutrients?.[key], 3)),
+        ...nutrientHeaders.map((key) =>
+          isKnownNumber(event.nutrients?.[key])
+            ? round(event.nutrients[key], 3)
+            : '',
+        ),
       ]),
     )
     .sort((a, b) => `${a[0]}${a[1]}`.localeCompare(`${b[0]}${b[1]}`))
@@ -1975,7 +2120,11 @@ export const buildCsvExport = (days, settings) => {
     '',
     section('Body Composition', bodyCompositionHeaders, bodyCompositionRows),
     '',
-    section('Health Checkpoint Measurements', checkpointHeaders, checkpointRows),
+    section(
+      'Health Checkpoint Measurements',
+      checkpointHeaders,
+      checkpointRows,
+    ),
     '',
     section('GLP-1 Doses', glp1Headers, glp1Rows),
   ].join('\n')

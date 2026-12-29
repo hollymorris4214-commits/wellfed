@@ -11,6 +11,8 @@ import { getWeekdayKey, isBeforeDateKey, todayKey } from './date'
 const SETTINGS_KEY = 'wellfed_settings_v1'
 const DAYS_KEY = 'wellfed_days_v1'
 const RESTORE_SAFETY_KEY = 'wellfed_restore_safety_backup_v1'
+const SNAPSHOT_KEY = 'wellfed_snapshot_v2'
+let cachedSnapshot = null
 
 const safeJsonParse = (value, fallback) => {
   try {
@@ -19,6 +21,41 @@ const safeJsonParse = (value, fallback) => {
     return fallback
   }
 }
+
+const readLocal = (key) => {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+export const setCachedSnapshot = (snapshot) => {
+  cachedSnapshot = snapshot ? structuredClone(snapshot) : null
+}
+
+export const readLegacySnapshot = (storage = typeof localStorage === 'undefined' ? null : localStorage) => {
+  if (!storage) {
+    return { days: {}, settings: {}, exists: false }
+  }
+  const combined = storage.getItem(SNAPSHOT_KEY)
+  if (combined) {
+    const snapshot = JSON.parse(combined)
+    if (snapshot?.app !== 'WellFed' || snapshot.version !== 2) {
+      throw new Error('The browser backup has an unsupported format. Export it before resetting storage.')
+    }
+    return { ...snapshot, exists: true }
+  }
+  const days = storage.getItem(DAYS_KEY)
+  const settings = storage.getItem(SETTINGS_KEY)
+  return {
+    days: days ? JSON.parse(days) : {},
+    settings: settings ? JSON.parse(settings) : {},
+    exists: Boolean(days || settings),
+  }
+}
+
+const initialSnapshot = () => cachedSnapshot || safeJsonParse(readLocal(SNAPSHOT_KEY), null)
 
 const normalizeGlp1Settings = (settings = {}) => ({
   ...defaultSettings.glp1,
@@ -83,8 +120,8 @@ export const createId = () => {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
-export const loadSettings = () => {
-  const saved = safeJsonParse(localStorage.getItem(SETTINGS_KEY), {})
+export const normalizeSettings = (saved = {}) => {
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) saved = {}
   const customNutrients = normalizeCustomNutrients(saved.customNutrients)
   const customTargets = customNutrients.reduce((targets, nutrient) => {
     targets[nutrient.id] = Number(saved.nutrientTargets?.[nutrient.id]) || 0
@@ -122,15 +159,23 @@ export const loadSettings = () => {
   }
 }
 
+export const loadSettings = () => normalizeSettings(
+  initialSnapshot()?.settings ?? safeJsonParse(readLocal(SETTINGS_KEY), {}),
+)
+
 export const saveSettings = (settings) => {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings))
+  if (cachedSnapshot) cachedSnapshot = { ...cachedSnapshot, settings: structuredClone(settings) }
+  return { ok: true }
 }
 
 export const loadDays = () =>
-  safeJsonParse(localStorage.getItem(DAYS_KEY), {})
+  initialSnapshot()?.days ?? safeJsonParse(readLocal(DAYS_KEY), {})
 
 export const saveDays = (days) => {
   localStorage.setItem(DAYS_KEY, JSON.stringify(days))
+  if (cachedSnapshot) cachedSnapshot = { ...cachedSnapshot, days: structuredClone(days) }
+  return { ok: true }
 }
 
 export const createDayRecord = (dateKey, settings) => ({
@@ -193,24 +238,55 @@ export const exportBackup = (days, settings) => ({
   settings,
 })
 
-export const loadRestoreSafetyBackup = () => {
-  const saved = safeJsonParse(localStorage.getItem(RESTORE_SAFETY_KEY), null)
-  if (!saved || saved.app !== 'WellFed' || saved.version !== 1) return null
+const safetyKey = profile => profile && profile !== 'original' ? profile + ':' + RESTORE_SAFETY_KEY : RESTORE_SAFETY_KEY
+export const loadRestoreSafetyBackup = (profile) => {
+  const saved = safeJsonParse(readLocal(safetyKey(profile)), null)
+  if (!saved || saved.app !== 'WellFed' || ![1, 2].includes(saved.version)) return null
   return saved
 }
 
-export const saveRestoreSafetyBackup = (backup) => {
-  localStorage.setItem(RESTORE_SAFETY_KEY, JSON.stringify(backup))
+export const saveRestoreSafetyBackup = (backup, profile) => {
+  localStorage.setItem(safetyKey(profile), JSON.stringify(backup))
 }
 
-export const clearRestoreSafetyBackup = () => {
-  localStorage.removeItem(RESTORE_SAFETY_KEY)
+export const clearRestoreSafetyBackup = (profile) => {
+  localStorage.removeItem(safetyKey(profile))
 }
 
 export const normalizeBackup = (backup) => {
-  if (!backup || backup.app !== 'WellFed' || backup.version !== 1) {
+  if (!backup || backup.app !== 'WellFed' || ![1, 2].includes(backup.version)) {
     throw new Error('That file does not look like a WellFed backup.')
   }
+  if (!backup.days || typeof backup.days !== 'object' || Array.isArray(backup.days)) {
+    throw new Error('The backup needs a days object. Your current records have not been changed.')
+  }
+  if (backup.settings != null && (typeof backup.settings !== 'object' || Array.isArray(backup.settings))) {
+    throw new Error('The backup settings must be an object.')
+  }
+  const recordIds = new Set()
+  Object.entries(backup.days).forEach(([date, day]) => {
+    const parsedDate = new Date(`${date}T12:00:00Z`)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== date || !day || typeof day !== 'object' || Array.isArray(day) || (day.date && day.date !== date)) {
+      throw new Error('A day in the backup has an invalid date or format.')
+    }
+    const period = day.period
+    if (period != null && (
+      (period.start != null && typeof period.start !== 'boolean') ||
+      (!period.start && !period.flow) ||
+      (period.flow != null && !['Light', 'Medium', 'Heavy', 'Spotting'].includes(period.flow)) ||
+      (period.start && period.flow === 'Spotting')
+    )) throw new Error(`Invalid period note for ${date}.`)
+    ;['events', 'bodyEvents', 'bowelEvents', 'hydrationEvents', 'glp1Doses', 'bodyCompositionEntries', 'healthCheckpoints'].forEach((key) => {
+      if (day[key] !== undefined && (!Array.isArray(day[key]) || day[key].some((entry) => !entry || typeof entry !== 'object' || Array.isArray(entry)))) {
+        throw new Error(`The ${key} entries for ${date} are not valid records.`)
+      }
+      ;(day[key] ?? []).forEach((entry) => {
+        if (!entry.id) return
+        if (recordIds.has(entry.id)) throw new Error('The backup contains duplicate record IDs. Your current records have not been changed.')
+        recordIds.add(entry.id)
+      })
+    })
+  })
 
   const customNutrients = normalizeCustomNutrients(backup.settings?.customNutrients)
   const customTargets = customNutrients.reduce((targets, nutrient) => {
@@ -221,7 +297,7 @@ export const normalizeBackup = (backup) => {
   return {
     days: backup.days && typeof backup.days === 'object' ? backup.days : {},
     settings: {
-      ...loadSettings(),
+      ...normalizeSettings(),
       ...(backup.settings ?? {}),
       customNutrients,
       dailyCalorieGoals: {

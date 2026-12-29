@@ -1,9 +1,22 @@
 import { NUTRIENTS, createTemplateKeyMap } from '../data/nutrients'
 
 const EVENT_TYPES = ['meal', 'snack', 'supplement']
+const UNKNOWN_VALUES = new Set(['', 'unknown', 'not known', 'null', 'n/a', '—', '-'])
+
+const isUnknown = (value) => value == null || UNKNOWN_VALUES.has(String(value).trim().toLowerCase())
+
+export const isValidEventDate = (value) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const [year, month, day] = value.split('-').map(Number)
+  const date = new Date(0)
+  date.setUTCFullYear(year, month - 1, day)
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+}
+
+export const isValidEventTime = (value) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value)
 
 const parseNumber = (value) => {
-  if (value === undefined || value === null || String(value).trim() === '') {
+  if (isUnknown(value)) {
     return null
   }
   const number = Number(String(value).replaceAll(',', '').trim())
@@ -27,6 +40,7 @@ const fieldForNutrient = (fields, nutrient) =>
   )
 
 export const parseWellFedEvent = (text, nutrients = NUTRIENTS) => {
+  if (typeof text !== 'string') throw new Error('Please paste a WellFed event block.')
   const rawText = text.trim()
   const firstLine = rawText.split(/\r?\n/).find((line) => line.trim())
 
@@ -39,20 +53,14 @@ export const parseWellFedEvent = (text, nutrients = NUTRIENTS) => {
   const name = fields.name ?? ''
   const date = fields.date ?? ''
   const time = fields.time ?? ''
-  const cycleDay =
-    fields.cycle_day && parseNumber(fields.cycle_day) !== null
-      ? parseNumber(fields.cycle_day)
-      : ''
+  const cycleDay = isUnknown(fields.cycle_day) ? '' : parseNumber(fields.cycle_day)
   const plantFoods = (fields.plant_foods ?? '')
     .split(',')
     .map((item) => item.trim())
     .filter(Boolean)
   const plantServings = parseNumber(fields.plant_servings)
   const satiationField = fields.satiation_score ?? fields.satiety_score
-  const satietyScore =
-    satiationField && parseNumber(satiationField) !== null
-      ? parseNumber(satiationField)
-      : ''
+  const satietyScore = isUnknown(satiationField) ? '' : parseNumber(satiationField)
   const caffeineMg = parseNumber(fields.caffeine_mg)
   const alcoholUnits = parseNumber(fields.alcohol_units)
 
@@ -62,23 +70,22 @@ export const parseWellFedEvent = (text, nutrients = NUTRIENTS) => {
     errors.push('type must be meal, snack, or supplement.')
   }
   if (!name) errors.push('name is required.')
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    errors.push('date must be YYYY-MM-DD.')
+  if (!isValidEventDate(date)) {
+    errors.push('date must be a real calendar date in YYYY-MM-DD format.')
   }
-  if (!/^\d{2}:\d{2}$/.test(time)) {
-    errors.push('time must be HH:MM.')
-  }
-  if (plantServings === null) {
-    errors.push('plant_servings must be a number. Use 0 if none.')
+  if (!isValidEventTime(time)) {
+    errors.push('time must be a valid 24-hour time in HH:MM format.')
   }
   if (plantServings > 0 && plantFoods.length === 0) {
     errors.push('plant_foods is required when plant_servings is above 0.')
   }
-  if (caffeineMg === null) {
-    errors.push('caffeine_mg is required and must be a number. Use 0 if none.')
+  for (const [field, value] of [['plant_servings', plantServings], ['caffeine_mg', caffeineMg], ['alcohol_units', alcoholUnits]]) {
+    if (!isUnknown(fields[field]) && (value === null || value < 0)) {
+      errors.push(`${field} must be a finite, nonnegative number, or blank if unknown.`)
+    }
   }
-  if (alcoholUnits === null) {
-    errors.push('alcohol_units is required and must be a number. Use 0 if none.')
+  if (cycleDay !== '' && (!Number.isInteger(cycleDay) || cycleDay < 1)) {
+    errors.push('cycle_day must be a positive whole number, or blank.')
   }
   if (plantFoods.some((plant) => !/[a-z]/i.test(plant))) {
     errors.push('plant_foods must contain names, not numbers or counts.')
@@ -94,11 +101,11 @@ export const parseWellFedEvent = (text, nutrients = NUTRIENTS) => {
   nutrients.forEach((nutrient) => {
     const fieldKey = fieldForNutrient(fields, nutrient)
     const value = parseNumber(fieldKey ? fields[fieldKey] : undefined)
-    if (value === null) {
-      errors.push(`${nutrient.templateKey} is required and must be a number.`)
-    } else {
-      nutrientValues[nutrient.id] = value
+    const rawValue = fieldKey ? fields[fieldKey] : undefined
+    if (!isUnknown(rawValue) && (value === null || value < 0)) {
+      errors.push(`${nutrient.templateKey} must be a finite, nonnegative number, or blank if unknown.`)
     }
+    nutrientValues[nutrient.id] = value
   })
 
   if (errors.length) {
@@ -118,6 +125,10 @@ export const parseWellFedEvent = (text, nutrients = NUTRIENTS) => {
     alcoholUnits,
     nutrients: nutrientValues,
     notes: fields.notes ?? '',
+    schemaVersion: 2,
+    source: fields.source || 'template-import',
+    estimateStatus: fields.estimate_status || 'unspecified',
+    sourceNotes: fields.source_notes || '',
     rawText,
   }
 }
@@ -139,10 +150,11 @@ export const buildTemplatePrompt = ({
     : 'no plant names logged yet'
 
   return `Please convert our discussed food or supplement into this exact WellFed template.
-Return only the completed block. Use numeric values only. Fill every nutrient field, using 0 where none applies.
+Return only the completed block. Use numeric values for known amounts. Leave unknown nutrient fields blank; use 0 only when the amount is known to be zero. Never invent precision to fill a field.
 For plant_foods, list plant food NAMES ONLY, separated by commas. Do not put numbers, portions, or serving counts in plant_foods.
 Put the total plant serving count for this event in plant_servings.
-Put caffeine in caffeine_mg and UK alcohol units in alcohol_units. Use 0 where none applies. Do not include fluids or water.
+Put caffeine in caffeine_mg and UK alcohol units in alcohol_units. Use 0 for a confirmed absence; leave blank if unknown. Do not include fluids or water.
+Set source to label, measured, or estimate as appropriate. Use estimate_status: estimated for inferred quantities, label for packaging data, or measured for measured values. Add a brief source_notes if useful.
 Use total_calories_kcal for true total calories.
 Split total calories across core_calories_kcal, standalone_whole_produce_calories_kcal, and upf_discretionary_calories_kcal.
 Core/budgeted calories are normal meals, snacks, ingredients, recipes, protein powders, dairy, meat, fish, eggs, grains, oils, sauces, nuts, seeds, cooked meals, and mixed foods.
@@ -170,6 +182,9 @@ plant_servings:
 satiation_score:
 caffeine_mg:
 alcohol_units:
+source:
+estimate_status:
+source_notes:
 
 ${nutrientLines}
 
@@ -178,7 +193,7 @@ notes:`
 
 export const serializeEventToTemplate = (event, nutrients = NUTRIENTS) => {
   const nutrientLines = nutrients.map((nutrient) => {
-    const value = event.nutrients?.[nutrient.id] ?? 0
+    const value = event.nutrients?.[nutrient.id] ?? ''
     return `${nutrient.templateKey}: ${value}`
   }).join('\n')
 
@@ -189,10 +204,13 @@ date: ${event.date}
 time: ${event.time}
 cycle_day: ${event.cycleDay ?? ''}
 plant_foods: ${(event.plantFoods ?? []).join(', ')}
-plant_servings: ${event.plantServings ?? 0}
+plant_servings: ${event.plantServings ?? ''}
 satiation_score: ${event.satietyScore ?? ''}
-caffeine_mg: ${event.caffeineMg ?? 0}
-alcohol_units: ${event.alcoholUnits ?? 0}
+caffeine_mg: ${event.caffeineMg ?? ''}
+alcohol_units: ${event.alcoholUnits ?? ''}
+source: ${event.source ?? 'unspecified'}
+estimate_status: ${event.estimateStatus ?? 'unspecified'}
+source_notes: ${event.sourceNotes ?? ''}
 
 ${nutrientLines}
 

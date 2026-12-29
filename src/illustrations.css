@@ -1,0 +1,156 @@
+/* The artwork has transparent margins. Keep the complete silhouette in view. */
+.paint {
+  object-fit: contain;
+  flex-shrink: 0;
+}
+.tab-nav button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+.tab-nav .paint {
+  width: 38px;
+  height: 38px;
+}
+.section-kicker .paint {
+  width: 48px;
+  height: 48px;
+}
+.food-capture > span:first-child {
+  display: flex;
+  align-items: center;
+  flex-direction: row;
+  gap: 10px;
+}
+.food-capture .paint {
+  width: 78px;
+  height: 78px;
+}
+.food-capture {
+  padding: 10px 18px 10px 8px;
+}
+.fieldbook-home .text-button .paint,
+.fieldbook-home .eyebrow .paint,
+.insight-note .paint,
+.more-intro button .paint,
+summary .paint,
+.feeling-scale legend .paint {
+  width: 38px;
+  height: 38px;
+  margin-right: 6px;
+}
+h2 .paint,
+h3 .paint {
+  width: 54px;
+  height: 54px;
+  margin-right: 8px;
+}
+.small-picture dt .paint {
+  display: inline-block;
+  height: 36px;
+}
+.small-picture dt {
+  display: flex;
+  align-items: center;
+}
+.stool-options .paint,
+.stool-art {
+  width: 72px;
+  height: 72px;
+  object-position: center;
+}
+.stool-options button {
+  padding: 1px 10px;
+  gap: 8px;
+}
+.stool-options button .paint {
+  margin-block: -4px;
+}
+.everyday-actions button:nth-child(2) .paint {
+  height: 72px;
+  margin-block: -7px;
+}
+.home-collapse-icon {
+  background: none;
+  box-shadow: none;
+  border-radius: 0;
+}
+.icon-action .paint {
+  width: 34px;
+}
+.body-event-menu .paint {
+  width: 54px;
+  height: 54px;
+}
+.cycle-orb .paint {
+  height: 50px;
+}
+@media (max-width: 1100px) {
+  .tab-nav button {
+    flex-direction: column;
+    gap: 0;
+    padding: 3px 0 6px;
+  }
+  .tab-nav .paint {
+    width: 34px;
+    height: 34px;
+  }
+  .tab-nav {
+    gap: 12px;
+  }
+}
+@media (max-width: 600px) {
+  .quick-entry-dialog .stool-options + .form-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tab-nav {
+    gap: 5px;
+    padding-top: 2px;
+  }
+  .tab-nav button {
+    flex: 1;
+  }
+  .section-kicker .paint {
+    width: 40px;
+    height: 40px;
+  }
+  .section-kicker {
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+  .food-capture {
+    padding: 6px 10px 6px 2px;
+    gap: 5px;
+    min-height: 78px;
+  }
+  .food-capture .paint {
+    width: 62px;
+    height: 62px;
+  }
+  .food-capture > span:first-child {
+    gap: 4px;
+  }
+  .food-capture strong {
+    font-size: 1.25rem;
+    line-height: 1.15;
+  }
+  .everyday-actions button:nth-child(2) .paint {
+    height: 57px;
+  }
+  .dialog-heading h2 .paint,
+  h2 .paint {
+    width: 42px;
+    height: 42px;
+    margin-right: 5px;
+  }
+  .stool-options .paint {
+    width: 64px;
+    height: 64px;
+  }
+  .fieldbook-home dt .paint {
+    width: 30px;
+    height: 30px;
+    margin-right: 4px;
+  }
+}

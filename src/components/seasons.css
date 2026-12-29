@@ -1,0 +1,214 @@
+.app-shell[data-season='spring'] {
+  --season-ink: #506e40;
+  --season-paper: #f5f4e7;
+  --season-wash: #e7efda;
+}
+.app-shell[data-season='summer'] {
+  --season-ink: #8c5129;
+  --season-paper: #fbf5e6;
+  --season-wash: #f5eacb;
+}
+.app-shell[data-season='autumn'] {
+  --season-ink: #92442a;
+  --season-paper: #f7eee1;
+  --season-wash: #f3e0cb;
+}
+.app-shell[data-season='winter'] {
+  --season-ink: #3f6372;
+  --season-paper: #f1f3ef;
+  --season-wash: #e1ebeb;
+}
+.app-shell[data-season] {
+  --cream: var(--season-paper);
+  background: var(--season-paper);
+}
+.app-shell .day-heading h2 em,
+.season-sprig,
+.app-shell .tab-nav button.active {
+  color: var(--season-ink);
+}
+.app-shell .tab-nav button.active {
+  border-color: var(--season-ink);
+}
+.app-shell .food-capture {
+  background: var(--season-wash);
+  border-color: var(--season-ink);
+}
+.app-shell .food-capture:hover {
+  background: var(--paper);
+}
+.season-sprig {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  text-transform: capitalize;
+  font:
+    italic 1.1rem Georgia,
+    serif;
+  margin: 5px 0 -8px;
+}
+.season-sprig .paint {
+  width: 68px;
+  height: 68px;
+  margin-left: -8px;
+}
+.season-sprig::after {
+  content: '';
+  height: 1px;
+  flex: 1;
+  max-width: 72px;
+  background: currentColor;
+  opacity: 0.35;
+}
+.profile-area {
+  justify-self: end;
+  display: grid;
+  justify-items: end;
+  gap: 0;
+}
+.profile-area .save-indicator {
+  grid-area: auto;
+  min-height: 18px;
+}
+.profile-trigger {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 0 2px;
+  background: transparent;
+  border: 0;
+  color: var(--ink);
+  font-weight: 600;
+}
+.profile-trigger img {
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
+}
+.profile-trigger:hover {
+  background: var(--season-wash);
+}
+.profile-dialog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.profile-dialog h2 {
+  font:
+    normal 1.8rem Georgia,
+    serif;
+  margin: 0;
+}
+.profile-dialog p {
+  margin: 12px 0;
+  font-size: 0.93rem;
+}
+.portrait-list {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 20px 0 10px;
+}
+.portrait-list button {
+  padding: 6px 3px 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.9rem;
+}
+.portrait-list img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+  margin: 0 auto 4px;
+}
+.portrait-list [aria-pressed='true'] {
+  background: var(--sage-soft);
+  border: 2px solid var(--ink);
+}
+.profile-dialog summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.profile-dialog details {
+  border-top: 1px solid var(--line);
+  padding: 14px 0 4px;
+  margin-top: 14px;
+}
+.profile-dialog label {
+  display: grid;
+  gap: 5px;
+  margin: 12px 0;
+}
+.profile-dialog input {
+  width: 100%;
+  min-width: 0;
+}
+.profile-dialog input[type='file'] {
+  font-size: 0.87rem;
+  padding: 8px;
+}
+.profile-dialog .primary-action {
+  margin-top: 16px;
+}
+.profile-dialog [role='alert'] {
+  color: var(--berry);
+}
+.day-progress .portrait-art {
+  aspect-ratio: 1;
+  object-fit: contain;
+}
+.mood-scenes .paint:only-child {
+  margin: auto;
+}
+@media (max-width: 760px) {
+  .profile-area {
+    grid-area: 1/2;
+  }
+  .profile-trigger {
+    font-size: 0.82rem;
+    min-height: 40px;
+  }
+  .profile-trigger img {
+    width: 38px;
+    height: 38px;
+  }
+  .season-sprig {
+    font-size: 0.94rem;
+  }
+  .season-sprig .paint {
+    width: 50px;
+    height: 50px;
+    margin-left: -6px;
+  }
+  .season-sprig::after {
+    max-width: 44px;
+  }
+  .app-header:has(.profile-area) {
+    padding-top: 8px;
+    gap: 7px;
+  }
+}
+@media (max-width: 500px) {
+  .portrait-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .portrait-list img {
+    max-width: 90px;
+  }
+  .profile-dialog h2 {
+    font-size: 1.38rem;
+  }
+}
+@media (max-width: 380px) {
+  .app-header:has(.profile-area) .brand-lockup p {
+    display: none;
+  }
+}
+.profile-name {
+  max-width: 9ch;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

@@ -22,3 +22,13 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Private local journal and test artifacts
+.local/
+wellfed-backup*.json
+*Doctor Report*.pdf
+*.sqlite*
+.env*
+artwork/
+Picture Assets/
+Mood status images/
