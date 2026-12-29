@@ -92,6 +92,7 @@ const METRICS = {
 }
 
 export default function TrendsOverview({
+  phonePage,
   days,
   settings,
   date,
@@ -100,6 +101,8 @@ export default function TrendsOverview({
 }) {
   const [period, setPeriod] = useState(7)
   const [metric, setMetric] = useState('water')
+  if (phonePage === 'cycle')
+    return <CyclePatterns days={days} settings={settings} date={date} />
   const definition = METRICS[metric]
   const points = Array.from({ length: period }, (_, index) => {
     const key = addDays(date, index - period + 1)
@@ -115,12 +118,12 @@ export default function TrendsOverview({
           <p className="eyebrow">Trends & little discoveries</p>
           <h2>
             <Art name="growth" />
-            Listen to your patterns.
+            {phonePage ? 'Daily trends' : 'Listen to your patterns.'}
           </h2>
           <p>What you recorded, with room for what you didn’t.</p>
         </div>
         <button className="secondary-action" onClick={onExport}>
-          Download analysis bundle ↗
+          {phonePage ? 'Export analysis ↗' : 'Download analysis bundle ↗'}
         </button>
       </div>
       <div className="trend-toolbar">
@@ -198,7 +201,9 @@ export default function TrendsOverview({
           A dash means no record. A zero is shown only when you recorded zero.
         </span>
       </div>
-      <CyclePatterns days={days} settings={settings} date={date} />
+      {!phonePage && (
+        <CyclePatterns days={days} settings={settings} date={date} />
+      )}
       <div className="trend-bottom">
         <InsightNote insight={insight} />
         <div className="analysis-explainer">

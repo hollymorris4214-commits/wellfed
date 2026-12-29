@@ -1,3 +1,5 @@
+import { usePhone } from './utils/usePhone'
+import { PhoneSections } from './components/PhoneActions'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import './App.css'
 import './fieldbook.css'
@@ -12,6 +14,7 @@ import { cycleHistory } from './utils/cycle'
 import './cycle.css'
 import './illustrations.css'
 import Portraits, { ProfilePicker } from './components/Portraits'
+import './phone.css'
 import { ukSeason } from './utils/portraits'
 import {
   HealthView,
@@ -616,7 +619,12 @@ function Journal({ profile }) {
   const [restoreSafetyBackup, setRestoreSafetyBackup] = useState(() =>
     loadRestoreSafetyBackup(profile),
   )
+  const phone = usePhone()
+  const [trendPage, setTrendPage] = useState('daily')
   const [activeTab, setActiveTab] = useState('dashboard')
+  useEffect(() => {
+    if (phone) window.scrollTo(0, 0)
+  }, [activeTab, phone])
   const [draft, setDraft] = useState('')
   const [editingEvent, setEditingEvent] = useState(null)
   const [parserError, setParserError] = useState('')
@@ -2168,6 +2176,11 @@ function Journal({ profile }) {
               key={tab.id}
               onClick={() => {
                 setUndo(null)
+                if (phone) {
+                  window.scrollTo(0, 0)
+                  setTrendPage('daily')
+                  setShowTrendDetail(false)
+                }
                 setActiveTab(tab.id)
               }}
             >
@@ -2355,6 +2368,8 @@ function Journal({ profile }) {
               setToast(period ? 'Period noted.' : 'Period note cleared.')
             }}
             onPatterns={() => {
+              setShowTrendDetail(false)
+              setTrendPage('cycle')
               setActiveTab('week')
               requestAnimationFrame(() =>
                 document.getElementById('cycle-patterns')?.focus(),
@@ -2495,32 +2510,60 @@ function Journal({ profile }) {
         )}
         {(activeTab === 'week' || activeTab === 'month') && (
           <>
-            <TrendsOverview
-              settings={settings}
-              days={days}
-              date={realToday}
-              insight={insight}
-              onExport={exportAnalysis}
-            />
-            <div className="detail-navigation">
-              <button
-                aria-expanded={showTrendDetail}
-                onClick={() => {
-                  setActiveTab('week')
-                  setShowTrendDetail(!showTrendDetail)
-                }}
-              >
-                {showTrendDetail ? 'Hide' : 'Show'} detailed nutrition &
-                movement
-              </button>
-              <button
-                onClick={() =>
-                  setActiveTab(activeTab === 'month' ? 'week' : 'month')
+            {phone && (
+              <PhoneSections
+                label="Trend views"
+                items={[
+                  ['daily', 'Daily', 'growth'],
+                  ['cycle', 'Cycle', 'moon4'],
+                  ['week', 'Week', 'journal'],
+                  ['month', 'Month', 'clock'],
+                ]}
+                value={
+                  activeTab === 'month'
+                    ? 'month'
+                    : showTrendDetail
+                      ? 'week'
+                      : trendPage
                 }
-              >
-                {activeTab === 'month' ? 'Weekly detail' : 'Monthly detail'}
-              </button>
-            </div>
+                onChange={(page) => {
+                  setTrendPage(page)
+                  setActiveTab(page === 'month' ? 'month' : 'week')
+                  setShowTrendDetail(page === 'week')
+                }}
+              />
+            )}
+            {(!phone || (activeTab !== 'month' && !showTrendDetail)) && (
+              <TrendsOverview
+                phonePage={phone ? trendPage : null}
+                settings={settings}
+                days={days}
+                date={realToday}
+                insight={insight}
+                onExport={exportAnalysis}
+              />
+            )}
+            {!phone && (
+              <div className="detail-navigation">
+                <button
+                  aria-expanded={showTrendDetail}
+                  onClick={() => {
+                    setActiveTab('week')
+                    setShowTrendDetail(!showTrendDetail)
+                  }}
+                >
+                  {showTrendDetail ? 'Hide' : 'Show'} detailed nutrition &
+                  movement
+                </button>
+                <button
+                  onClick={() =>
+                    setActiveTab(activeTab === 'month' ? 'week' : 'month')
+                  }
+                >
+                  {activeTab === 'month' ? 'Weekly detail' : 'Monthly detail'}
+                </button>
+              </div>
+            )}
           </>
         )}
         {activeTab === 'week' && showTrendDetail && (
@@ -2564,19 +2607,25 @@ function Journal({ profile }) {
         {activeTab === 'settings' && (
           <section className="more-intro">
             <p className="eyebrow">Make it yours</p>
-            <h2>A fieldbook that fits you.</h2>
+            <h2>{phone ? 'Tools & settings' : 'A fieldbook that fits you.'}</h2>
             <p>Keep the notes you find helpful. Leave the rest.</p>
             <div className="button-row">
               <button onClick={() => setActiveTab('health')}>
                 <Art name="health" />
-                Measurements & health checkpoints ↗
+                {phone
+                  ? 'Health records'
+                  : 'Measurements & health checkpoints ↗'}
               </button>
               <button onClick={openTodayBodyNote}>
                 <Art name="boots" />
-                Movement & body notes ↗
+                {phone ? 'Movement & body' : 'Movement & body notes ↗'}
               </button>
             </div>
-            <div className="private-pool-note">
+            <details className="private-pool-note" open={!phone}>
+              <summary>
+                <Art name="backup" />
+                Storage and exports
+              </summary>
               <h3>
                 <Art name="backup" />
                 Your notes, in safe keeping
@@ -2596,7 +2645,7 @@ function Journal({ profile }) {
                   Earlier recovery copies
                 </button>
               </div>
-            </div>
+            </details>
           </section>
         )}
         {activeTab === 'settings' && (
@@ -2893,51 +2942,55 @@ function TodayView({
         </div>
       </section>
 
-      <section className="visual-panel intake-panel">
-        <div className="intake-grid">
-          <IntakeMetric
-            actions={[250, 500, 750, -250]}
-            icon={<WaterGlass percent={waterPercent} />}
-            label="Fluids"
-            onAdjust={(amount) => adjustDailyMetric('waterMl', amount)}
-            value={`${formatAmount(todayTotals.waterMl)} / ${
-              settings.waterTargetMl
-            } ml`}
-          />
-          <IntakeMetric
-            icon={<CappuccinoIcon />}
-            label="Caffeine"
-            value={`${formatAmount(todayTotals.caffeineMg)} mg`}
-          />
-          <IntakeMetric
-            icon={<WineGlassIcon />}
-            label="Alcohol"
-            value={formatUnitCount(todayTotals.alcoholUnits)}
-          />
-        </div>
-      </section>
-
-      <section className="visual-panel plant-panel">
-        <div>
-          <p className="eyebrow">Plants</p>
+      <PhoneReport art="water" label="Fluids, caffeine & alcohol">
+        <section className="visual-panel intake-panel">
+          <div className="intake-grid">
+            <IntakeMetric
+              actions={[250, 500, 750, -250]}
+              icon={<WaterGlass percent={waterPercent} />}
+              label="Fluids"
+              onAdjust={(amount) => adjustDailyMetric('waterMl', amount)}
+              value={`${formatAmount(todayTotals.waterMl)} / ${
+                settings.waterTargetMl
+              } ml`}
+            />
+            <IntakeMetric
+              icon={<CappuccinoIcon />}
+              label="Caffeine"
+              value={`${formatAmount(todayTotals.caffeineMg)} mg`}
+            />
+            <IntakeMetric
+              icon={<WineGlassIcon />}
+              label="Alcohol"
+              value={formatUnitCount(todayTotals.alcoholUnits)}
+            />
+          </div>
+        </section>
+      </PhoneReport>
+      <PhoneReport art="growth" label="Plant variety">
+        <section className="visual-panel plant-panel">
+          <div>
+            <p className="eyebrow">Plants</p>
+            <p className="quiet">
+              {isViewingToday
+                ? 'Current Mon-Sun week'
+                : 'Selected Mon-Sun week'}
+            </p>
+            <strong>
+              {formatAmount(todayTotals.plantServings, 1)} /{' '}
+              {settings.dailyPlantServingsTarget} servings
+            </strong>
+          </div>
           <p className="quiet">
-            {isViewingToday ? 'Current Mon-Sun week' : 'Selected Mon-Sun week'}
+            {week.uniquePlants.length} / {settings.weeklyUniquePlantsTarget}{' '}
+            unique this week
           </p>
-          <strong>
-            {formatAmount(todayTotals.plantServings, 1)} /{' '}
-            {settings.dailyPlantServingsTarget} servings
-          </strong>
-        </div>
-        <p className="quiet">
-          {week.uniquePlants.length} / {settings.weeklyUniquePlantsTarget}{' '}
-          unique this week
-        </p>
-        <PlantTreeMeter
-          plants={week.uniquePlants}
-          target={settings.weeklyUniquePlantsTarget}
-        />
-      </section>
-
+          <PlantTreeMeter
+            plants={week.uniquePlants}
+            target={settings.weeklyUniquePlantsTarget}
+          />
+        </section>
+      </PhoneReport>
       <details className="movement-disclosure wide-panel">
         <summary>
           <Art name="boots" />
@@ -3297,6 +3350,19 @@ function HomeCollapsePanel({
   )
 }
 
+function PhoneReport({ children, art, label }) {
+  const phone = usePhone()
+  if (!phone) return children
+  return (
+    <details className="phone-report">
+      <summary>
+        <Art name={art} />
+        {label}
+      </summary>
+      {children}
+    </details>
+  )
+}
 function WeekView({
   copyReport,
   currentDate,
@@ -3337,135 +3403,141 @@ function WeekView({
         <p className="quiet">{weekBankLabel}</p>
       </section>
 
-      <section className="week-days-panel">
-        <div className="section-heading">
-          <div>
-            <p className="eyebrow">Energy context</p>
-            <h2>Energy rhythm</h2>
+      <PhoneReport art="sunrise" label="Energy rhythm & weekly report">
+        <section className="week-days-panel">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">Energy context</p>
+              <h2>Energy rhythm</h2>
+            </div>
+            <button onClick={() => copyReport('weekly')} type="button">
+              Generate week
+            </button>
           </div>
-          <button onClick={() => copyReport('weekly')} type="button">
-            Generate week
-          </button>
-        </div>
-        <div className="day-rhythm">
-          {week.daily.map((item) => {
-            const consumed = Number(item.totals.caloriesConsumed) || 0
-            const target = Number(item.calorieTarget) || 0
-            const isFutureDay = item.date > week.currentDate
-            const isTodayDay = item.date === week.currentDate
-            const hasFoodEvents = Boolean(item.day?.events?.length)
-            const balanceClass = isFutureDay
-              ? 'future'
-              : calorieBalanceClass(consumed, target)
-            const balanceText = isFutureDay
-              ? 'Not started'
-              : !hasFoodEvents && !isTodayDay
-                ? 'No food logged'
-                : calorieBalanceText(consumed, target)
-            const progressLabel = isFutureDay
-              ? 'Planned'
-              : isTodayDay
-                ? 'Today so far'
-                : 'Logged'
+          <div className="day-rhythm">
+            {week.daily.map((item) => {
+              const consumed = Number(item.totals.caloriesConsumed) || 0
+              const target = Number(item.calorieTarget) || 0
+              const isFutureDay = item.date > week.currentDate
+              const isTodayDay = item.date === week.currentDate
+              const hasFoodEvents = Boolean(item.day?.events?.length)
+              const balanceClass = isFutureDay
+                ? 'future'
+                : calorieBalanceClass(consumed, target)
+              const balanceText = isFutureDay
+                ? 'Not started'
+                : !hasFoodEvents && !isTodayDay
+                  ? 'No food logged'
+                  : calorieBalanceText(consumed, target)
+              const progressLabel = isFutureDay
+                ? 'Planned'
+                : isTodayDay
+                  ? 'Today so far'
+                  : 'Logged'
 
-            return (
-              <div
-                className={`day-row ${balanceClass} ${
-                  isTodayDay ? 'today' : ''
-                }`}
-                key={item.date}
-              >
-                <div>
-                  <strong>{item.weekday}</strong>
-                  <span>{formatDate(item.date, { weekday: null })}</span>
-                  <span className={`calorie-balance ${balanceClass}`}>
-                    {balanceText}
-                  </span>
-                </div>
-                <ProgressBar
-                  label={progressLabel}
-                  target={target || 1}
-                  unit=" kcal"
-                  value={isFutureDay ? 0 : consumed}
-                  variant={balanceClass === 'over' ? 'over-target' : ''}
-                />
-                <label>
-                  <input
-                    inputMode="numeric"
-                    min="0"
-                    onChange={(event) =>
-                      updateCalorieGoalForDate(item.date, event.target.value)
-                    }
-                    type="number"
-                    value={target}
+              return (
+                <div
+                  className={`day-row ${balanceClass} ${
+                    isTodayDay ? 'today' : ''
+                  }`}
+                  key={item.date}
+                >
+                  <div>
+                    <strong>{item.weekday}</strong>
+                    <span>{formatDate(item.date, { weekday: null })}</span>
+                    <span className={`calorie-balance ${balanceClass}`}>
+                      {balanceText}
+                    </span>
+                  </div>
+                  <ProgressBar
+                    label={progressLabel}
+                    target={target || 1}
+                    unit=" kcal"
+                    value={isFutureDay ? 0 : consumed}
+                    variant={balanceClass === 'over' ? 'over-target' : ''}
                   />
-                  energy plan
-                </label>
-              </div>
-            )
-          })}
-        </div>
-      </section>
-
-      <section className="visual-panel">
-        <p className="eyebrow">Protein avg</p>
-        <FocusRing
-          label="Protein"
-          target={settings.nutrientTargets.proteinG}
-          unit="g"
-          value={week.nutrientAverages.proteinG}
-        />
-      </section>
-
-      <section className="visual-panel">
-        <p className="eyebrow">Fibre avg</p>
-        <FocusRing
-          label="Fibre"
-          target={settings.nutrientTargets.fibreG}
-          unit="g"
-          value={week.nutrientAverages.fibreG}
-        />
-      </section>
-
-      <section className="visual-panel plant-panel">
-        <p className="eyebrow">Unique plants</p>
-        <p className="quiet">Current Mon-Sun week</p>
-        <strong>
-          {week.uniquePlants.length} / {settings.weeklyUniquePlantsTarget}
-        </strong>
-        <PlantTreeMeter
-          plants={week.uniquePlants}
-          target={settings.weeklyUniquePlantsTarget}
-        />
-      </section>
-
-      <section className="visual-panel bowel-summary-panel">
-        <p className="eyebrow">Body events</p>
-        <BowelWeekPanel pcosEnabled={settings.pcos?.enabled} week={week} />
-      </section>
-
-      <MovementTrendPanel
-        dateKeys={week.dateKeys}
-        days={days}
-        title="Seven-day signals"
-      />
-
-      <section className="nutrient-panel wide-panel">
-        <div className="section-heading">
-          <div>
-            <p className="eyebrow">Week-to-date average</p>
-            <h2>Nutrient coverage</h2>
+                  <label>
+                    <input
+                      inputMode="numeric"
+                      min="0"
+                      onChange={(event) =>
+                        updateCalorieGoalForDate(item.date, event.target.value)
+                      }
+                      type="number"
+                      value={target}
+                    />
+                    energy plan
+                  </label>
+                </div>
+              )
+            })}
           </div>
-        </div>
-        <NutrientGroups
-          foodTotals={week.foodNutrientAverages}
-          nutrients={nutrients}
-          settings={settings}
-          supplementTotals={week.supplementNutrientAverages}
-          targetOverrides={{ caloriesKcal: week.weeklyBudget / 7 }}
-          totals={week.nutrientAverages}
+        </section>
+      </PhoneReport>
+      <PhoneReport label="Food & drink" art="meal">
+        <section className="visual-panel">
+          <p className="eyebrow">Protein avg</p>
+          <FocusRing
+            label="Protein"
+            target={settings.nutrientTargets.proteinG}
+            unit="g"
+            value={week.nutrientAverages.proteinG}
+          />
+        </section>
+
+        <section className="visual-panel">
+          <p className="eyebrow">Fibre avg</p>
+          <FocusRing
+            label="Fibre"
+            target={settings.nutrientTargets.fibreG}
+            unit="g"
+            value={week.nutrientAverages.fibreG}
+          />
+        </section>
+
+        <section className="visual-panel plant-panel">
+          <p className="eyebrow">Unique plants</p>
+          <p className="quiet">Current Mon-Sun week</p>
+          <strong>
+            {week.uniquePlants.length} / {settings.weeklyUniquePlantsTarget}
+          </strong>
+          <PlantTreeMeter
+            plants={week.uniquePlants}
+            target={settings.weeklyUniquePlantsTarget}
+          />
+        </section>
+      </PhoneReport>
+      <PhoneReport label="Digestion" art="stool4">
+        <section className="visual-panel bowel-summary-panel">
+          <p className="eyebrow">Body events</p>
+          <BowelWeekPanel pcosEnabled={settings.pcos?.enabled} week={week} />
+        </section>
+      </PhoneReport>
+      <PhoneReport label="Movement & body" art="boots">
+        <MovementTrendPanel
+          dateKeys={week.dateKeys}
+          days={days}
+          title="Seven-day signals"
         />
-      </section>
+      </PhoneReport>
+      <PhoneReport label="Nutrients" art="citrus">
+        <section className="nutrient-panel wide-panel">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">Week-to-date average</p>
+              <h2>Nutrient coverage</h2>
+            </div>
+          </div>
+          <NutrientGroups
+            foodTotals={week.foodNutrientAverages}
+            nutrients={nutrients}
+            settings={settings}
+            supplementTotals={week.supplementNutrientAverages}
+            targetOverrides={{ caloriesKcal: week.weeklyBudget / 7 }}
+            totals={week.nutrientAverages}
+          />
+        </section>
+      </PhoneReport>
     </div>
   )
 }
@@ -3490,81 +3562,86 @@ function MonthView({ copyReport, currentMonth, days, settings }) {
         </button>
       </section>
 
-      <section className="visual-panel">
-        <p className="eyebrow">Protein avg</p>
-        <FocusRing
-          label="Protein"
-          target={settings.nutrientTargets.proteinG}
-          unit="g"
-          value={month.nutrientAverages.proteinG}
-        />
-      </section>
+      <PhoneReport label="Food & drink" art="meal">
+        <section className="visual-panel">
+          <p className="eyebrow">Protein avg</p>
+          <FocusRing
+            label="Protein"
+            target={settings.nutrientTargets.proteinG}
+            unit="g"
+            value={month.nutrientAverages.proteinG}
+          />
+        </section>
 
-      <section className="visual-panel">
-        <p className="eyebrow">Fibre avg</p>
-        <FocusRing
-          label="Fibre"
-          target={settings.nutrientTargets.fibreG}
-          unit="g"
-          value={month.nutrientAverages.fibreG}
-        />
-      </section>
+        <section className="visual-panel">
+          <p className="eyebrow">Fibre avg</p>
+          <FocusRing
+            label="Fibre"
+            target={settings.nutrientTargets.fibreG}
+            unit="g"
+            value={month.nutrientAverages.fibreG}
+          />
+        </section>
 
-      <section className="visual-panel">
-        <p className="eyebrow">Fluid avg</p>
-        <WaterGlass
-          percent={percentOf(month.waterAverage, settings.waterTargetMl)}
-        />
-        <strong>{formatAmount(month.waterAverage)} ml/day</strong>
-      </section>
+        <section className="visual-panel">
+          <p className="eyebrow">Fluid avg</p>
+          <WaterGlass
+            percent={percentOf(month.waterAverage, settings.waterTargetMl)}
+          />
+          <strong>{formatAmount(month.waterAverage)} ml/day</strong>
+        </section>
 
-      <section className="visual-panel plant-panel">
-        <p className="eyebrow">Plant average</p>
-        <strong>
-          {formatAmount(month.plantServingsAverage, 1)} servings/day
-        </strong>
-        <LeafMeter
-          count={month.plantServingsAverage}
-          target={settings.dailyPlantServingsTarget}
-        />
-      </section>
-
-      <section className="bowel-month-panel wide-panel">
-        <div className="section-heading">
-          <div>
-            <p className="eyebrow">Body events</p>
-            <h2>Calendar pattern</h2>
+        <section className="visual-panel plant-panel">
+          <p className="eyebrow">Plant average</p>
+          <strong>
+            {formatAmount(month.plantServingsAverage, 1)} servings/day
+          </strong>
+          <LeafMeter
+            count={month.plantServingsAverage}
+            target={settings.dailyPlantServingsTarget}
+          />
+        </section>
+      </PhoneReport>
+      <PhoneReport label="Digestion" art="stool4">
+        <section className="bowel-month-panel wide-panel">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">Body events</p>
+              <h2>Calendar pattern</h2>
+            </div>
           </div>
-        </div>
-        <BowelMonthPanel
+          <BowelMonthPanel
+            days={days}
+            month={month}
+            pcosEnabled={settings.pcos?.enabled}
+          />
+        </section>
+      </PhoneReport>
+      <PhoneReport label="Movement & body" art="boots">
+        <MovementTrendPanel
+          dateKeys={month.dateKeys}
           days={days}
-          month={month}
-          pcosEnabled={settings.pcos?.enabled}
+          title="Monthly signals"
         />
-      </section>
-
-      <MovementTrendPanel
-        dateKeys={month.dateKeys}
-        days={days}
-        title="Monthly signals"
-      />
-
-      <section className="nutrient-panel wide-panel">
-        <div className="section-heading">
-          <div>
-            <p className="eyebrow">Report card</p>
-            <h2>Nutrient averages</h2>
+      </PhoneReport>
+      <PhoneReport label="Nutrients" art="citrus">
+        <section className="nutrient-panel wide-panel">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">Report card</p>
+              <h2>Nutrient averages</h2>
+            </div>
           </div>
-        </div>
-        <NutrientGroups
-          foodTotals={month.foodNutrientAverages}
-          nutrients={nutrients}
-          settings={settings}
-          supplementTotals={month.supplementNutrientAverages}
-          targetOverrides={{ caloriesKcal: month.calorieTargetAverage }}
-          totals={month.nutrientAverages}
-        />
-      </section>
+          <NutrientGroups
+            foodTotals={month.foodNutrientAverages}
+            nutrients={nutrients}
+            settings={settings}
+            supplementTotals={month.supplementNutrientAverages}
+            targetOverrides={{ caloriesKcal: month.calorieTargetAverage }}
+            totals={month.nutrientAverages}
+          />
+        </section>
+      </PhoneReport>
     </div>
   )
 }
@@ -3598,6 +3675,9 @@ function PantryView({
   const [query, setQuery] = useState('')
   const filteredItems = filterPantryItems(pantryItems, query)
   const hasQuery = Boolean(normalizePantryText(query))
+  const phone = usePhone()
+  const [shelf, setShelf] = useState('recent')
+  const [limit, setLimit] = useState(6)
   const recentItems = pantryItems.slice(0, 4)
   const recentIds = new Set(recentItems.map((item) => item.id))
   const frequentItems = [...pantryItems]
@@ -3610,6 +3690,17 @@ function PantryView({
     })
     .slice(0, 4)
 
+  const available =
+    !phone || hasQuery || shelf === 'all'
+      ? filteredItems
+      : shelf === 'recent'
+        ? recentItems
+        : shelf === 'favourite'
+          ? pantryItems.filter((i) => i.favourite)
+          : [...pantryItems].sort(
+              (a, b) => (b.timesLogged ?? 1) - (a.timesLogged ?? 1),
+            )
+  const shown = phone ? available.slice(0, limit) : available
   return (
     <div className="screen-grid pantry-screen">
       <section className="pantry-panel wide-panel">
@@ -3618,7 +3709,7 @@ function PantryView({
             <p className="eyebrow">Archive</p>
             <h2>
               <Art name="pantry" />
-              The things you come back to.
+              {phone ? 'The Pantry' : 'The things you come back to.'}
             </h2>
             <p className="quiet">
               {pantryItems.length} reusable{' '}
@@ -3633,14 +3724,33 @@ function PantryView({
           <label className="pantry-search">
             <span>Search pantry</span>
             <input
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                setQuery(event.target.value)
+                setLimit(6)
+              }}
               placeholder="Coffee, oats, magnesium..."
               type="search"
               value={query}
             />
           </label>
         )}
-        {!hasQuery && pantryItems.length > 0 && (
+        {phone && !hasQuery && pantryItems.length > 0 && (
+          <PhoneSections
+            label="Pantry shelves"
+            items={[
+              ['recent', 'Recent'],
+              ['frequent', 'Frequent'],
+              ['favourite', 'Favourites'],
+              ['all', 'All'],
+            ]}
+            value={shelf}
+            onChange={(v) => {
+              setShelf(v)
+              setLimit(6)
+            }}
+          />
+        )}
+        {!phone && !hasQuery && pantryItems.length > 0 && (
           <div className="pantry-shelf-stack">
             <PantryShelf
               items={recentItems}
@@ -3658,7 +3768,7 @@ function PantryView({
             )}
           </div>
         )}
-        {pantryItems.length > 0 && (
+        {!phone && pantryItems.length > 0 && (
           <div className="pantry-library-heading">
             <div>
               <p className="eyebrow">Library</p>
@@ -3668,7 +3778,7 @@ function PantryView({
           </div>
         )}
         <div className="pantry-card-grid">
-          {filteredItems.map((item) => (
+          {shown.map((item) => (
             <PantryItemCard
               item={item}
               key={item.id}
@@ -3680,6 +3790,21 @@ function PantryView({
             />
           ))}
         </div>
+        {phone && shown.length < available.length && (
+          <button
+            className="more-pantry"
+            onClick={() => setLimit((n) => n + 6)}
+          >
+            Show more · {shown.length} of {available.length}
+          </button>
+        )}
+        {phone &&
+          !hasQuery &&
+          shelf === 'favourite' &&
+          pantryItems.length > 0 &&
+          !shown.length && (
+            <p>Tap the star on a pantry item to save it here.</p>
+          )}
         {pantryItems.length === 0 && (
           <p className="empty-note">
             Your breakfast regulars, favourite lunches and usual supplements
@@ -3788,6 +3913,9 @@ function PantryItemCard({
   const nutrientCount = nutrients.filter(
     (nutrient) => Number(item.nutrients?.[nutrient.id]) > 0,
   ).length
+  const phone = usePhone()
+  const [expanded, setExpanded] = useState(false)
+  const detail = !phone || compact || expanded
   const timesLogged = item.timesLogged == null ? 1 : Number(item.timesLogged)
 
   return (
@@ -3804,20 +3932,33 @@ function PantryItemCard({
             - last {formatPantryDate(item.updatedAt)}
           </span>
         </div>
-        <span className="pantry-type-pill">{item.type || 'meal'}</span>
-      </div>
-      <div className="event-chips">
-        <span>{formatAmount(protein, 1)}g protein</span>
-        <span>{formatAmount(fibre, 1)}g fibre</span>
-        {plantServings > 0 && (
-          <span>{formatAmount(plantServings, 1)} plants</span>
+        {phone && !compact ? (
+          <button
+            className="pantry-detail"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+            aria-label={'Details for ' + item.name}
+          >
+            {expanded ? 'Less −' : 'Details +'}
+          </button>
+        ) : (
+          <span className="pantry-type-pill">{item.type || 'meal'}</span>
         )}
-        {caffeine > 0 && <span>{formatAmount(caffeine)}mg caffeine</span>}
-        {alcohol > 0 && <span>{formatUnitCount(alcohol)} alcohol</span>}
-        {!compact && <span>{formatAmount(calories)} kcal</span>}
-        {!compact && <span>{nutrientCount} nutrients</span>}
       </div>
-      {!compact && item.plantFoods?.length > 0 && (
+      {detail && (
+        <div className="event-chips">
+          <span>{formatAmount(protein, 1)}g protein</span>
+          <span>{formatAmount(fibre, 1)}g fibre</span>
+          {plantServings > 0 && (
+            <span>{formatAmount(plantServings, 1)} plants</span>
+          )}
+          {caffeine > 0 && <span>{formatAmount(caffeine)}mg caffeine</span>}
+          {alcohol > 0 && <span>{formatUnitCount(alcohol)} alcohol</span>}
+          {!compact && <span>{formatAmount(calories)} kcal</span>}
+          {!compact && <span>{nutrientCount} nutrients</span>}
+        </div>
+      )}
+      {detail && !compact && item.plantFoods?.length > 0 && (
         <p className="quiet">{item.plantFoods.join(', ')}</p>
       )}
       <div className="pantry-card-actions">
@@ -3827,11 +3968,19 @@ function PantryItemCard({
             aria-pressed={Boolean(item.favourite)}
             onClick={() => onFavourite(item.id)}
           >
-            {item.favourite ? '★ Favourite' : '☆ Favourite'}
+            {phone
+              ? item.favourite
+                ? '★'
+                : '☆'
+              : item.favourite
+                ? '★ Favourite'
+                : '☆ Favourite'}
           </button>
         )}
         {onAdjust && (
-          <button onClick={() => onAdjust(item)}>Adjust portion</button>
+          <button onClick={() => onAdjust(item)}>
+            {phone ? 'Portion' : 'Adjust portion'}
+          </button>
         )}
         <button
           className="primary-action"
@@ -3840,7 +3989,7 @@ function PantryItemCard({
         >
           Log
         </button>
-        {removePantryItem && (
+        {detail && removePantryItem && (
           <button
             className="quiet-danger"
             onClick={() => removePantryItem(item.id)}
@@ -3862,7 +4011,8 @@ function SettingsAccordion({
   summary,
   title,
 }) {
-  const [isOpen, setIsOpen] = useState(defaultOpen)
+  const phone = usePhone()
+  const [isOpen, setIsOpen] = useState(defaultOpen && !phone)
 
   return (
     <section
@@ -3879,8 +4029,27 @@ function SettingsAccordion({
         >
           <span>
             <span className="eyebrow">{eyebrow}</span>
-            <h2>{title}</h2>
-            {summary && <small>{summary}</small>}
+            <h2>
+              {phone && (
+                <Art
+                  name={
+                    {
+                      'Nourishment anchors': 'basket',
+                      'PCOS mode': 'moon4',
+                      'GLP-1 support': 'health',
+                      'Gentle trackers': 'chamomile',
+                      'Energy rhythm': 'sunrise',
+                      'Supplement presets': 'vitamins',
+                      'Vitamins and minerals': 'citrus',
+                      'Reference values': 'tools',
+                      'Backup and restore': 'backup',
+                    }[title] || 'journal'
+                  }
+                />
+              )}
+              {title}
+            </h2>
+            {(!phone || isOpen) && summary && <small>{summary}</small>}
           </span>
           <span className="collapse-chevron" aria-hidden="true" />
         </button>

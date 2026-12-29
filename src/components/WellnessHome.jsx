@@ -1,3 +1,6 @@
+import { useState } from 'react'
+import { usePhone } from '../utils/usePhone'
+import { PhoneLog, PhoneSections } from './PhoneActions'
 import Art from './Art'
 import DayProgress from './DayProgress'
 import './DayProgress.css'
@@ -78,6 +81,8 @@ export default function WellnessHome({
   onRemoveRecord,
   onFavourite,
 }) {
+  const phone = usePhone()
+  const [panel, setPanel] = useState('notes')
   const foods = day.events ?? []
   const tree =
     week.uniquePlants.length === 0
@@ -164,56 +169,82 @@ export default function WellnessHome({
           <span>{week.uniquePlants.length} plants this week</span>
         </div>
       </div>
+      {phone && (
+        <PhoneLog
+          onLog={onLog}
+          onWater={onWater}
+          amount={waterKnown ? day.waterMl : null}
+          target={settings.waterTargetMl}
+          mood={lastCheckin?.mood}
+        />
+      )}
       <Cycle
         days={days}
         today={day.date}
         onChange={onPeriod}
         onTrends={onPatterns}
       />
-      <div className="fieldbook-columns">
+      {phone && (
+        <PhoneSections
+          label="Today sections"
+          items={[
+            ['notes', 'Notes', 'clock'],
+            ['pantry', 'The Pantry', 'pantry'],
+            ['summary', 'Summary', 'journal'],
+          ]}
+          value={panel}
+          onChange={setPanel}
+        />
+      )}
+      <div className="fieldbook-columns" data-view={panel}>
         <div className="fieldbook-main">
-          <section className="capture-section" aria-labelledby="capture-title">
-            <div className="section-kicker">
-              <Art name="journal" />
-              <h3 id="capture-title">Make a little note</h3>
-            </div>
-            <button className="food-capture" onClick={() => onLog('food')}>
-              <span>
-                <Art name="meal" />
-                <strong>Something to eat?</strong>
-              </span>
-              <span className="capture-label">
-                Log food <span aria-hidden="true">↗</span>
-              </span>
-            </button>
-            <div className="everyday-actions">
-              <button onClick={() => onLog('water')}>
-                <Art name="water" />
-                <strong>Water</strong>
-                <span>A sip or a glass ↗</span>
+          {!phone && (
+            <section
+              className="capture-section"
+              aria-labelledby="capture-title"
+            >
+              <div className="section-kicker">
+                <Art name="journal" />
+                <h3 id="capture-title">Make a little note</h3>
+              </div>
+              <button className="food-capture" onClick={() => onLog('food')}>
+                <span>
+                  <Art name="meal" />
+                  <strong>Something to eat?</strong>
+                </span>
+                <span className="capture-label">
+                  Log food <span aria-hidden="true">↗</span>
+                </span>
               </button>
-              <button onClick={() => onLog('stool')}>
-                <Art name="stool4" />
-                <strong>Stool</strong>
-                <span>A quick gut note ↗</span>
-              </button>
-              <button onClick={() => onLog('checkin')}>
-                <Art
-                  name={
-                    lastCheckin?.mood == null
-                      ? 'body'
-                      : lastCheckin.mood < 5
-                        ? 'low'
-                        : lastCheckin.mood < 8
-                          ? 'calm'
-                          : 'bright'
-                  }
-                />
-                <strong>How I feel</strong>
-                <span>Mind & energy ↗</span>
-              </button>
-            </div>
-          </section>
+              <div className="everyday-actions">
+                <button onClick={() => onLog('water')}>
+                  <Art name="water" />
+                  <strong>Water</strong>
+                  <span>A sip or a glass ↗</span>
+                </button>
+                <button onClick={() => onLog('stool')}>
+                  <Art name="stool4" />
+                  <strong>Stool</strong>
+                  <span>A quick gut note ↗</span>
+                </button>
+                <button onClick={() => onLog('checkin')}>
+                  <Art
+                    name={
+                      lastCheckin?.mood == null
+                        ? 'body'
+                        : lastCheckin.mood < 5
+                          ? 'low'
+                          : lastCheckin.mood < 8
+                            ? 'calm'
+                            : 'bright'
+                    }
+                  />
+                  <strong>How I feel</strong>
+                  <span>Mind & energy ↗</span>
+                </button>
+              </div>
+            </section>
+          )}
           <section
             className="familiar-section"
             aria-labelledby="familiar-title"
@@ -286,7 +317,7 @@ export default function WellnessHome({
             </div>
             {events.length ? (
               <ol className="thread-list">
-                {events.slice(0, 8).map((event) => (
+                {events.slice(0, phone ? 3 : 8).map((event) => (
                   <li key={event.id}>
                     <time>{event.time}</time>
                     <div
@@ -359,7 +390,11 @@ export default function WellnessHome({
               <div className="thread-empty">
                 <span className="thread-empty-line" aria-hidden="true" />
                 <div>
-                  <h4>Nothing to catch up on.</h4>
+                  <h4>
+                    {phone
+                      ? 'Your first note will appear here.'
+                      : 'Nothing to catch up on.'}
+                  </h4>
                   <p>
                     Your first note can be as simple as a glass of water. There
                     is no perfect way to do this.
@@ -370,7 +405,11 @@ export default function WellnessHome({
             <div className="journal-footer">
               <button className="text-button" onClick={onJournal}>
                 <Art name="journal" />
-                Open the full journal ↗
+                {phone
+                  ? events.length > 3
+                    ? 'All ' + events.length + ' notes ↗'
+                    : 'Full journal ↗'
+                  : 'Open the full journal ↗'}
               </button>
               <button
                 className="day-complete"
@@ -390,49 +429,51 @@ export default function WellnessHome({
           </section>
         </div>
         <aside className="fieldbook-aside">
-          <section className="water-note">
-            <p className="eyebrow">
-              <Art name="water" /> A glass at a time
-            </p>
-            <div className="water-reading">
-              <strong>
-                {waterKnown
-                  ? (Number(day.waterMl) / 1000).toLocaleString('en-GB', {
-                      maximumFractionDigits: 2,
-                    })
-                  : '—'}
-              </strong>
-              <span>
-                {waterKnown ? 'litres noted today' : 'No water noted yet'}
-              </span>
-            </div>
-            <div
-              className="water-ruler"
-              aria-label={`${day.waterMl ?? 0} ml recorded; reference ${settings.waterTargetMl} ml`}
-            >
-              {Array.from({ length: 10 }, (_, index) => (
-                <span
-                  key={index}
-                  className={
-                    Number(day.waterMl) >=
-                    ((index + 1) / 10) * settings.waterTargetMl
-                      ? 'filled'
-                      : ''
-                  }
-                />
-              ))}
-            </div>
-            <p>
-              {settings.waterTargetMl / 1000} L is your chosen reference, not a
-              score.
-            </p>
-            <div className="water-quick">
-              <button onClick={() => onWater(250)}>+ 250 ml</button>
-              <button className="text-button" onClick={() => onLog('water')}>
-                Another amount ↗
-              </button>
-            </div>
-          </section>
+          {!phone && (
+            <section className="water-note">
+              <p className="eyebrow">
+                <Art name="water" /> A glass at a time
+              </p>
+              <div className="water-reading">
+                <strong>
+                  {waterKnown
+                    ? (Number(day.waterMl) / 1000).toLocaleString('en-GB', {
+                        maximumFractionDigits: 2,
+                      })
+                    : '—'}
+                </strong>
+                <span>
+                  {waterKnown ? 'litres noted today' : 'No water noted yet'}
+                </span>
+              </div>
+              <div
+                className="water-ruler"
+                aria-label={`${day.waterMl ?? 0} ml recorded; reference ${settings.waterTargetMl} ml`}
+              >
+                {Array.from({ length: 10 }, (_, index) => (
+                  <span
+                    key={index}
+                    className={
+                      Number(day.waterMl) >=
+                      ((index + 1) / 10) * settings.waterTargetMl
+                        ? 'filled'
+                        : ''
+                    }
+                  />
+                ))}
+              </div>
+              <p>
+                {settings.waterTargetMl / 1000} L is your chosen reference, not
+                a score.
+              </p>
+              <div className="water-quick">
+                <button onClick={() => onWater(250)}>+ 250 ml</button>
+                <button className="text-button" onClick={() => onLog('water')}>
+                  Another amount ↗
+                </button>
+              </div>
+            </section>
+          )}
           <section className="small-picture">
             <p className="eyebrow">The small picture</p>
             <dl>

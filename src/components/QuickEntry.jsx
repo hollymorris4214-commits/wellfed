@@ -1,3 +1,4 @@
+import { usePhone } from '../utils/usePhone'
 import Art from './Art'
 import { useContext, useState } from 'react'
 import { PortraitContext } from './portraitContext'
@@ -25,6 +26,8 @@ export default function QuickEntry({
   onSaveStool,
   onSaveCheckIn,
 }) {
+  const phone = usePhone()
+  const NutritionGroup = phone ? 'details' : 'div'
   const food = mode === 'food' || mode === 'supplement'
   const { current } = useContext(PortraitContext)
   const [name, setName] = useState(item?.name ?? '')
@@ -179,6 +182,7 @@ export default function QuickEntry({
           </h2>
         </div>
         <button
+          data-autofocus={phone && !food ? true : undefined}
           className="text-button close-button"
           onClick={onClose}
           aria-label="Close entry"
@@ -212,6 +216,7 @@ export default function QuickEntry({
                   min="0.01"
                   step="any"
                   type="number"
+                  inputMode="decimal"
                   value={quantity}
                   onChange={(event) => setQuantity(event.target.value)}
                 />
@@ -234,51 +239,58 @@ export default function QuickEntry({
                 />
               </label>
             </div>
-            <p className="field-hint">
-              A name is enough to start. Numbers below are totals for this whole
-              amount, not per unit. Leave anything you don’t know blank.
-            </p>
-            <div className="form-row nutrient-basics">
-              {FOOD_FIELDS.map(([id, label, unitLabel]) => (
-                <label key={id}>
-                  <span>
-                    {label} <small>{unitLabel}</small>
-                  </span>
-                  <input
-                    type="number"
-                    min="0"
-                    step="any"
-                    placeholder="Not known"
-                    value={values[id] ?? ''}
-                    onChange={(event) =>
-                      setValues({ ...values, [id]: event.target.value })
-                    }
-                  />
-                </label>
-              ))}
-            </div>
-            <label>
-              <span>Where do these numbers come from?</span>
-              <select
-                value={source}
-                onChange={(event) => {
-                  setSource(event.target.value)
-                  setSourceChanged(true)
-                }}
-              >
-                {!['unknown', 'label', 'measured', 'estimated'].includes(
-                  source,
-                ) && (
-                  <option value={source}>
-                    Keep existing source ({source})
-                  </option>
-                )}
-                <option value="unknown">Not known yet / just a note</option>
-                <option value="label">Packaging or a nutrition label</option>
-                <option value="measured">Measured recipe</option>
-                <option value="estimated">An estimate</option>
-              </select>
-            </label>
+            <NutritionGroup
+              className="nutrition-fold"
+              open={phone ? Boolean(item) : undefined}
+            >
+              {phone && <summary>Nutrition & source</summary>}
+              <p className="field-hint">
+                A name is enough to start. Numbers below are totals for this
+                whole amount, not per unit. Leave anything you don’t know blank.
+              </p>
+              <div className="form-row nutrient-basics">
+                {FOOD_FIELDS.map(([id, label, unitLabel]) => (
+                  <label key={id}>
+                    <span>
+                      {label} <small>{unitLabel}</small>
+                    </span>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="any"
+                      placeholder="Not known"
+                      value={values[id] ?? ''}
+                      onChange={(event) =>
+                        setValues({ ...values, [id]: event.target.value })
+                      }
+                    />
+                  </label>
+                ))}
+              </div>
+              <label>
+                <span>Where do these numbers come from?</span>
+                <select
+                  value={source}
+                  onChange={(event) => {
+                    setSource(event.target.value)
+                    setSourceChanged(true)
+                  }}
+                >
+                  {!['unknown', 'label', 'measured', 'estimated'].includes(
+                    source,
+                  ) && (
+                    <option value={source}>
+                      Keep existing source ({source})
+                    </option>
+                  )}
+                  <option value="unknown">Not known yet / just a note</option>
+                  <option value="label">Packaging or a nutrition label</option>
+                  <option value="measured">Measured recipe</option>
+                  <option value="estimated">An estimate</option>
+                </select>
+              </label>
+            </NutritionGroup>
             <details className="entry-details">
               <summary>Plants, drinks, context & more nutrients</summary>
               <div className="form-row">
@@ -308,6 +320,7 @@ export default function QuickEntry({
                   </span>
                   <input
                     type="number"
+                    inputMode="decimal"
                     min="1"
                     max="10"
                     step="1"
@@ -323,6 +336,7 @@ export default function QuickEntry({
                   </span>
                   <input
                     type="number"
+                    inputMode="decimal"
                     min="1"
                     max="366"
                     step="1"
@@ -354,6 +368,7 @@ export default function QuickEntry({
                   <span>Plant servings</span>
                   <input
                     type="number"
+                    inputMode="decimal"
                     step="any"
                     min="0"
                     placeholder="Not known"
@@ -367,6 +382,7 @@ export default function QuickEntry({
                   </span>
                   <input
                     type="number"
+                    inputMode="decimal"
                     step="any"
                     min="0"
                     placeholder="Not known"
@@ -380,6 +396,7 @@ export default function QuickEntry({
                   </span>
                   <input
                     type="number"
+                    inputMode="decimal"
                     step="any"
                     min="0"
                     placeholder="Not known"
@@ -401,6 +418,7 @@ export default function QuickEntry({
                       </span>
                       <input
                         type="number"
+                        inputMode="decimal"
                         min="0"
                         step="any"
                         placeholder="Not known"
@@ -436,8 +454,9 @@ export default function QuickEntry({
             <label>
               <span>Amount in millilitres</span>
               <input
-                autoFocus
+                autoFocus={!phone}
                 type="number"
+                inputMode="decimal"
                 min="1"
                 max="10000"
                 required
@@ -552,6 +571,11 @@ export default function QuickEntry({
                     }
                   />
                   {label}
+                  {phone && value && (
+                    <span className="scale-word" aria-live="polite">
+                      {words[Number(value) / 2 - 1]}
+                    </span>
+                  )}
                 </legend>
                 {label === 'Mood' && (
                   <div className="mood-scenes">
@@ -567,6 +591,15 @@ export default function QuickEntry({
                     <button
                       type="button"
                       aria-pressed={value === String((index + 1) * 2)}
+                      aria-label={
+                        phone
+                          ? label +
+                            ' ' +
+                            (index + 1) * 2 +
+                            ' out of 10, ' +
+                            word
+                          : undefined
+                      }
                       key={word}
                       onClick={() =>
                         change(
@@ -577,10 +610,16 @@ export default function QuickEntry({
                       }
                     >
                       <span>{(index + 1) * 2}/10</span>
-                      {word}
+                      {phone ? null : word}
                     </button>
                   ))}
                 </div>
+                {phone && (
+                  <div className="scale-limits">
+                    <span>{words[0]}</span>
+                    <span>{words.at(-1)}</span>
+                  </div>
+                )}
               </fieldset>
             ))}
           </>
