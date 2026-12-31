@@ -5,6 +5,7 @@ import Art from './Art'
 import DayProgress from './DayProgress'
 import './DayProgress.css'
 import Cycle from './Cycle'
+import WeekLens from './WeekLens'
 import { formatDate } from '../utils/date'
 
 const valueText = (value, unit) =>
@@ -149,7 +150,7 @@ export default function WellnessHome({
             {formatDate(day.date, { weekday: 'long', year: 'numeric' })}
           </p>
           <h2>
-            Your day,
+            Your week,
             <br />
             <em>at your pace.</em>
           </h2>
@@ -166,7 +167,7 @@ export default function WellnessHome({
         />
         <div className="day-heading-mark">
           <Art className="day-mark" name={tree} />
-          <span>{week.uniquePlants.length} plants this week</span>
+          <span>{week.uniquePlants.length} plants since Monday</span>
         </div>
       </div>
       {phone && (
@@ -178,6 +179,53 @@ export default function WellnessHome({
           mood={lastCheckin?.mood}
         />
       )}
+      <div className="week-and-log">
+        <WeekLens days={days} settings={settings} today={day.date} />{' '}
+        {!phone && (
+          <section className="capture-section" aria-labelledby="capture-title">
+            <div className="section-kicker">
+              <Art name="journal" />
+              <h3 id="capture-title">Make a little note</h3>
+            </div>
+            <button className="food-capture" onClick={() => onLog('food')}>
+              <span>
+                <Art name="meal" />
+                <strong>Something to eat?</strong>
+              </span>
+              <span className="capture-label">
+                Log food <span aria-hidden="true">↗</span>
+              </span>
+            </button>
+            <div className="everyday-actions">
+              <button onClick={() => onLog('water')}>
+                <Art name="water" />
+                <strong>Water</strong>
+                <span>A sip or a glass ↗</span>
+              </button>
+              <button onClick={() => onLog('stool')}>
+                <Art name="stool4" />
+                <strong>Stool</strong>
+                <span>A quick gut note ↗</span>
+              </button>
+              <button onClick={() => onLog('checkin')}>
+                <Art
+                  name={
+                    lastCheckin?.mood == null
+                      ? 'body'
+                      : lastCheckin.mood < 5
+                        ? 'low'
+                        : lastCheckin.mood < 8
+                          ? 'calm'
+                          : 'bright'
+                  }
+                />
+                <strong>How I feel</strong>
+                <span>Mind & energy ↗</span>
+              </button>
+            </div>
+          </section>
+        )}
+      </div>
       <Cycle
         days={days}
         today={day.date}
@@ -198,53 +246,6 @@ export default function WellnessHome({
       )}
       <div className="fieldbook-columns" data-view={panel}>
         <div className="fieldbook-main">
-          {!phone && (
-            <section
-              className="capture-section"
-              aria-labelledby="capture-title"
-            >
-              <div className="section-kicker">
-                <Art name="journal" />
-                <h3 id="capture-title">Make a little note</h3>
-              </div>
-              <button className="food-capture" onClick={() => onLog('food')}>
-                <span>
-                  <Art name="meal" />
-                  <strong>Something to eat?</strong>
-                </span>
-                <span className="capture-label">
-                  Log food <span aria-hidden="true">↗</span>
-                </span>
-              </button>
-              <div className="everyday-actions">
-                <button onClick={() => onLog('water')}>
-                  <Art name="water" />
-                  <strong>Water</strong>
-                  <span>A sip or a glass ↗</span>
-                </button>
-                <button onClick={() => onLog('stool')}>
-                  <Art name="stool4" />
-                  <strong>Stool</strong>
-                  <span>A quick gut note ↗</span>
-                </button>
-                <button onClick={() => onLog('checkin')}>
-                  <Art
-                    name={
-                      lastCheckin?.mood == null
-                        ? 'body'
-                        : lastCheckin.mood < 5
-                          ? 'low'
-                          : lastCheckin.mood < 8
-                            ? 'calm'
-                            : 'bright'
-                    }
-                  />
-                  <strong>How I feel</strong>
-                  <span>Mind & energy ↗</span>
-                </button>
-              </div>
-            </section>
-          )}
           <section
             className="familiar-section"
             aria-labelledby="familiar-title"
@@ -524,7 +525,7 @@ export default function WellnessHome({
               <div>
                 <dt>
                   <Art className="small-tree" name={tree} />
-                  Plants this week
+                  Plants since Monday
                 </dt>
                 <dd>
                   {week.uniquePlants.length

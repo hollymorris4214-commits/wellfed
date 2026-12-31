@@ -1,0 +1,260 @@
+.fieldbook-home .week-lens {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-block: 1px solid var(--line);
+  border-radius: 0;
+  padding: 12px 0;
+  margin: 0 0 12px;
+  --measure-cols: minmax(0, 1.2fr) minmax(0, 1.65fr) minmax(0, 0.92fr);
+}
+.lens-top,
+.lens-dialog dl div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.lens-top h3,
+.lens-dialog h2 {
+  font:
+    normal 1.55rem Georgia,
+    serif;
+  margin: 0;
+}
+.lens-top > span,
+.lens-head,
+.lens-key {
+  color: #52635b;
+  font-size: 0.84rem;
+}
+.lens-views {
+  display: flex;
+  margin: 4px 0 6px;
+}
+.lens-views button {
+  flex: 1;
+  padding: 6px 1px;
+  border-radius: 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.92rem;
+  min-height: 44px;
+}
+.lens-views button[aria-pressed='true'] {
+  color: var(--season-ink);
+  background: var(--season-wash);
+  border-bottom: 2px solid currentColor;
+}
+.lens-head,
+.week-lens .lens-measure {
+  display: grid;
+  grid-template-columns: var(--measure-cols);
+  align-items: center;
+  gap: 4px;
+  text-align: left;
+}
+.lens-head > span:nth-child(2),
+.lens-bars {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  text-align: center;
+}
+.lens-head > span:last-child,
+.lens-measure > span:last-child {
+  text-align: right;
+}
+.lens-head {
+  font-size: 0.76rem;
+}
+.week-lens .lens-measure {
+  width: 100%;
+  min-height: 44px;
+  padding: 4px 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  font-size: 0.91rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.lens-measure > span:first-child {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.lens-measure .paint {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  object-fit: contain;
+}
+.lens-bars i {
+  height: 28px;
+  display: flex;
+  align-items: end;
+  justify-content: center;
+  font-style: normal;
+  color: var(--muted);
+}
+.lens-bars b {
+  display: block;
+  width: 56%;
+  max-width: 17px;
+  border-radius: 5px 5px 1px 1px;
+  background: var(--sage);
+}
+.lens-measure[data-kind='body'] b {
+  background: var(--teal);
+}
+.lens-measure[data-kind='minerals'] b,
+.lens-measure[data-kind='vitamins'] b {
+  background: var(--clay);
+}
+.lens-measure > span:last-child span {
+  color: var(--season-ink);
+  font-weight: 700;
+}
+.week-lens .lens-key {
+  font-size: 0.8rem;
+  line-height: 1.3;
+  margin: 6px 0 0;
+}
+.week-lens .lens-note {
+  font:
+    italic 1.06rem/1.38 Georgia,
+    serif;
+  margin: 10px 0 0;
+  color: var(--season-ink);
+}
+.lens-plants summary {
+  min-height: 44px;
+  cursor: pointer;
+  font-size: 0.94rem;
+}
+.lens-plants .paint {
+  width: 44px;
+  height: 44px;
+  vertical-align: middle;
+}
+.lens-plants p {
+  overflow-wrap: anywhere;
+}
+.lens-empty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+.lens-empty .paint {
+  width: 22%;
+  max-width: 100px;
+  object-fit: contain;
+}
+.lens-empty strong {
+  font:
+    normal 1.17rem Georgia,
+    serif;
+}
+.lens-empty p {
+  margin: 4px 0;
+  font-size: 0.94rem;
+}
+.lens-dialog dl div {
+  border-bottom: 1px solid var(--line);
+  padding: 6px 0;
+}
+.lens-dialog dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 420px) {
+  .lens-measure .paint {
+    width: 24px;
+    height: 24px;
+  }
+  .week-lens .lens-measure {
+    font-size: 0.85rem;
+  }
+  .lens-head {
+    font-size: 0.71rem;
+  }
+  .lens-top h3 {
+    font-size: 1.35rem;
+  }
+}
+@media (min-width: 951px) {
+  .fieldbook-home .week-lens {
+    margin-bottom: 24px;
+  }
+  .lens-measure .paint {
+    width: 38px;
+    height: 38px;
+  }
+  .week-lens .lens-measure {
+    font-size: 1rem;
+  }
+}
+@media (min-width: 650px) and (max-width: 950px) and (max-height: 500px) {
+  .week-and-log {
+    grid-column: 1/-1;
+  }
+}
+
+.lens-dialog h2 {
+  min-height: 48px;
+  overflow-wrap: anywhere;
+}
+.lens-dialog p,
+.week-lens .lens-note {
+  overflow-wrap: anywhere;
+}
+.week-lens .lens-note {
+  margin: 8px 0;
+}
+.nutrient-choice {
+  width: 100%;
+  margin: 4px 0 10px;
+  min-height: 44px;
+}
+
+@media (min-width: 761px) {
+  .week-and-log:has(.capture-section) {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    column-gap: clamp(16px, 3vw, 56px);
+    align-items: start;
+  }
+  .week-and-log .capture-section {
+    padding: 12px 0 0;
+    border-top: 1px solid var(--line);
+  }
+  .week-and-log .everyday-actions button {
+    padding-inline: 3px;
+    min-width: 0;
+  }
+  .week-and-log .food-capture {
+    padding: 10px;
+    gap: 6px;
+  }
+  .week-and-log .food-capture strong {
+    font-size: 1.28rem;
+  }
+  .week-and-log .capture-label {
+    font-size: 0.9rem;
+  }
+  .week-and-log .lens-measure {
+    font-size: 0.93rem;
+  }
+  .week-and-log .lens-measure .paint {
+    width: 28px;
+    height: 28px;
+  }
+}
+@media (min-width: 650px) and (max-width: 950px) and (max-height: 500px) {
+  .week-and-log {
+    grid-column: 1/-1;
+  }
+}
