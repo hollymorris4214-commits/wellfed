@@ -1,3 +1,5 @@
+import { usePhone } from '../utils/usePhone'
+import { Pages } from './Pocket'
 import { useMemo, useState } from 'react'
 import { formatDate, parseDateKey, addDays } from '../utils/date'
 import { weekLens, wellbeingNote, latestObserved } from '../utils/weekLens'
@@ -102,9 +104,17 @@ function Measure({ row, dates }) {
   )
 }
 
-export default function WeekLens({ days, settings, today }) {
+export default function WeekLens({
+  days,
+  settings,
+  today,
+  detail = false,
+  earlier = false,
+}) {
+  const phone = usePhone()
+  const [expanded, setExpanded] = useState(false)
   const [view, setView] = useState('overview')
-  const [historic, setHistoric] = useState(false)
+  const [historic, setHistoric] = useState(earlier)
   const [group, setGroup] = useState('all')
   const [limit, setLimit] = useState(6)
   const recent = useMemo(
@@ -135,6 +145,88 @@ export default function WeekLens({ days, settings, today }) {
       : plants.length >= settings.weeklyUniquePlantsTarget / 2
         ? 'blossom'
         : 'autumn'
+  if (phone && !detail)
+    return (
+      <section className="week-lens glance" aria-label="Last seven days">
+        <button className="glance-title" onClick={() => setExpanded(true)}>
+          <span>
+            {short(dates[0])} – {short(dates[6])}
+          </span>
+          <strong>Week details ›</strong>
+        </button>
+        {rows.length > 0 ? (
+          <>
+            {' '}
+            <div className="lens-head">
+              <span>Measure</span>
+              <span>
+                {dates.map((date) => (
+                  <time key={date} dateTime={date} title={formatDate(date)}>
+                    {weekday.format(parseDateKey(date)).slice(0, 2)}
+                  </time>
+                ))}
+              </span>
+              <span>Daily avg.</span>
+            </div>
+            {rows.map((row) => (
+              <Measure key={row.id} row={row} dates={dates} />
+            ))}
+            <p className="lens-key">
+              – No entry · Daily averages include partial days
+            </p>
+          </>
+        ) : (
+          <div className="empty-week">
+            <Art name="growth" />
+            <p>
+              {plants.length
+                ? plants.length + ' plants recorded this week.'
+                : 'Your meals and check-ins will build a seven-day picture here.'}
+            </p>
+            {last && (
+              <button
+                onClick={() => {
+                  setHistoric(true)
+                  setExpanded(true)
+                }}
+              >
+                Earlier notes ›
+              </button>
+            )}
+          </div>
+        )}
+        {expanded && (
+          <Dialog
+            label="Week details"
+            className="pocket-sheet"
+            onClose={() => {
+              setExpanded(false)
+              setHistoric(false)
+            }}
+          >
+            <header>
+              <h2>Your week</h2>
+              <button
+                data-autofocus
+                onClick={() => {
+                  setExpanded(false)
+                  setHistoric(false)
+                }}
+              >
+                Done
+              </button>
+            </header>
+            <WeekLens
+              days={days}
+              settings={settings}
+              today={today}
+              detail
+              earlier={historic}
+            />
+          </Dialog>
+        )}
+      </section>
+    )
   return (
     <section className="week-lens" aria-label="Seven-day overview">
       <div className="lens-top">
@@ -200,6 +292,7 @@ export default function WeekLens({ days, settings, today }) {
               onChange={(e) => {
                 setGroup(e.target.value)
                 setLimit(6)
+                setLimit(6)
               }}
             >
               <option value="all">All recorded nutrients</option>
@@ -231,7 +324,10 @@ export default function WeekLens({ days, settings, today }) {
                 <span>Daily avg.</span>
               </div>
               {rows
-                .slice(0, view === 'body' ? rows.length : limit)
+                .slice(
+                  phone && view === 'food' ? Math.max(0, limit - 6) : 0,
+                  view === 'body' ? rows.length : limit,
+                )
                 .map((row) => (
                   <Measure key={row.id} row={row} dates={dates} />
                 ))}
@@ -241,7 +337,14 @@ export default function WeekLens({ days, settings, today }) {
               </p>
             </>
           )}
-          {view === 'food' && rows.length > limit && (
+          {phone && view === 'food' && (
+            <Pages
+              page={limit / 6 - 1}
+              total={Math.ceil(rows.length / 6)}
+              change={(n) => setLimit((n + 1) * 6)}
+            />
+          )}
+          {!phone && view === 'food' && rows.length > limit && (
             <button className="text-button" onClick={() => setLimit(limit + 6)}>
               More nutrients +
             </button>

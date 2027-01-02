@@ -1,3 +1,4 @@
+import { PagedList, Pages, PocketTool, JournalMenu } from './components/Pocket'
 import { usePhone } from './utils/usePhone'
 import { PhoneSections } from './components/PhoneActions'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -15,6 +16,7 @@ import './cycle.css'
 import './illustrations.css'
 import Portraits, { ProfilePicker } from './components/Portraits'
 import './phone.css'
+import './pocket.css'
 import { ukSeason } from './utils/portraits'
 import {
   HealthView,
@@ -104,7 +106,8 @@ import {
 } from './utils/reports'
 
 const TABS = [
-  { id: 'dashboard', label: 'Today' },
+  { id: 'dashboard', label: 'Home' },
+  { id: 'today', label: 'Journal' },
   { id: 'week', label: 'Trends' },
   { id: 'pantry', label: 'Pantry' },
   { id: 'settings', label: 'More' },
@@ -620,11 +623,17 @@ function Journal({ profile }) {
     loadRestoreSafetyBackup(profile),
   )
   const phone = usePhone()
-  const [trendPage, setTrendPage] = useState('daily')
+  const [journalPage, setJournalPage] = useState('')
   const [activeTab, setActiveTab] = useState('dashboard')
+  const journalExtra =
+    phone &&
+    activeTab === 'today' &&
+    ['notes', 'pantry', 'summary'].includes(journalPage)
+  const [trendPage, setTrendPage] = useState('daily')
+
   useEffect(() => {
     if (phone) window.scrollTo(0, 0)
-  }, [activeTab, phone])
+  }, [activeTab, phone, journalPage])
   const [draft, setDraft] = useState('')
   const [editingEvent, setEditingEvent] = useState(null)
   const [parserError, setParserError] = useState('')
@@ -1045,6 +1054,7 @@ function Journal({ profile }) {
   }
 
   const openTodayBodyNote = () => {
+    setJournalPage('body')
     setSelectedDate(realToday)
     setActiveTab('today')
     setBodyPickerMode('menu')
@@ -2159,7 +2169,6 @@ function Journal({ profile }) {
             <button
               className={
                 activeTab === tab.id ||
-                (tab.id === 'dashboard' && activeTab === 'today') ||
                 (tab.id === 'week' && activeTab === 'month') ||
                 (tab.id === 'settings' && activeTab === 'health')
                   ? 'active'
@@ -2167,7 +2176,6 @@ function Journal({ profile }) {
               }
               aria-current={
                 activeTab === tab.id ||
-                (tab.id === 'dashboard' && activeTab === 'today') ||
                 (tab.id === 'week' && activeTab === 'month') ||
                 (tab.id === 'settings' && activeTab === 'health')
                   ? 'page'
@@ -2181,6 +2189,9 @@ function Journal({ profile }) {
                   setTrendPage('daily')
                   setShowTrendDetail(false)
                 }
+                setJournalPage('')
+                setBodyPickerMode(null)
+                if (tab.id === 'today') setSelectedDate(realToday)
                 setActiveTab(tab.id)
               }}
             >
@@ -2188,6 +2199,7 @@ function Journal({ profile }) {
                 name={
                   {
                     dashboard: 'sunrise',
+                    today: 'journal',
                     week: 'growth',
                     pantry: 'pantry',
                     settings: 'tools',
@@ -2356,8 +2368,32 @@ function Journal({ profile }) {
             />
           </section>
         )}
-        {activeTab === 'dashboard' && (
+        {phone && activeTab === 'today' && (
+          <JournalMenu
+            page={journalPage}
+            change={(key) => {
+              setJournalPage(key)
+              setBodyPickerMode(null)
+              if (key === 'import') setFoodEntryOpen(true)
+            }}
+            today={today}
+            todayKey={realToday}
+            selectDate={selectDate}
+            prev={goToPreviousDay}
+            next={goToNextDay}
+            log={openQuick}
+            onComplete={() =>
+              updateDay(currentDate, (d) => ({
+                ...d,
+                completeness:
+                  d.completeness === 'complete' ? 'partial' : 'complete',
+              }))
+            }
+          />
+        )}
+        {(activeTab === 'dashboard' || journalExtra) && (
           <WellnessHome
+            journalPage={journalExtra ? journalPage : null}
             season={season}
             hour={clock.getHours() + clock.getMinutes() / 60}
             day={dashboardDay}
@@ -2385,7 +2421,9 @@ function Journal({ profile }) {
             onWater={addDashboardWater}
             onRepeat={(item) => logPantryItem(item, 1, realToday)}
             onAdjust={setPortionItem}
-            onJournal={openTodayJournal}
+            onJournal={
+              phone ? () => setJournalPage('timeline') : openTodayJournal
+            }
             onEdit={editEvent}
             onDelete={deleteEvent}
             onRemoveRecord={removeRecord}
@@ -2400,13 +2438,13 @@ function Journal({ profile }) {
             }}
           />
         )}
-        {activeTab === 'today' && (
+        {!phone && activeTab === 'today' && (
           <div className="journal-title">
             <button
               className="text-button"
               onClick={() => setActiveTab('dashboard')}
             >
-              ← Today
+              ← Home
             </button>
             <h2>
               <Art name="journal" />
@@ -2424,90 +2462,94 @@ function Journal({ profile }) {
             </div>
           </div>
         )}
-        {activeTab === 'today' && (
-          <TodayView
-            attentionTarget={attentionTarget}
-            copyReport={copyReport}
-            copyTemplate={copyTemplate}
-            canGoForward={canGoForward}
-            days={days}
-            deleteEvent={deleteEvent}
-            deleteBowelEvent={deleteBowelEvent}
-            deleteBodyEvent={deleteBodyEvent}
-            deleteGlp1Dose={deleteGlp1Dose}
-            draft={draft}
-            editEvent={editEvent}
-            editingEvent={editingEvent}
-            exerciseNames={exerciseNames}
-            foodEntryOpen={foodEntryOpen}
-            flyNonce={flyNonce}
-            goToNextDay={goToNextDay}
-            goToPreviousDay={goToPreviousDay}
-            goToToday={goToToday}
-            bodyPickerMode={bodyPickerMode}
-            isViewingToday={isViewingToday}
-            logBowelEvent={logBowelEvent}
-            logBodyScoreEvent={logBodyScoreEvent}
-            logCravingEvent={logCravingEvent}
-            logEventFromDraft={logEventFromDraft}
-            logGlp1Dose={logGlp1Dose}
-            logGlp1SymptomEvent={logGlp1SymptomEvent}
-            logPcosContextEvent={logPcosContextEvent}
-            logWorkoutEvent={logWorkoutEvent}
-            logPantryItem={logPantryItem}
-            logSupplementPreset={logSupplementPreset}
-            openDuplicateEvent={openDuplicateEvent}
-            pantryItems={settings.pantryItems ?? []}
-            parserError={parserError}
-            setDraft={setDraft}
-            setEditingEvent={setEditingEvent}
-            setFoodEntryOpen={setFoodEntryOpen}
-            setParserError={setParserError}
-            settings={settings}
-            nutrients={nutrients}
-            selectVisibleTemplate={() => {
-              if (!templatePreviewRef.current) return
-              templatePreviewRef.current.focus()
-              templatePreviewRef.current.select()
-              setTemplateFeedback('Template text selected.')
-            }}
-            templateFeedback={templateFeedback}
-            templatePreview={templatePreview}
-            templatePreviewRef={templatePreviewRef}
-            today={today}
-            todayTotals={todayTotals}
-            updateCalorieGoalForDate={updateCalorieGoalForDate}
-            updateDay={updateDay}
-            updateFoodEventTime={updateFoodEventTime}
-            updateFoodEventSatiety={updateFoodEventSatiety}
-            updateFoodEventPcosContext={updateFoodEventPcosContext}
-            updateBowelEventTime={updateBowelEventTime}
-            updateBodyEventTime={updateBodyEventTime}
-            updateGlp1DoseTime={updateGlp1DoseTime}
-            updateMovementRecovery={updateMovementRecovery}
-            week={week}
-            setBodyPickerMode={setBodyPickerMode}
-            clearTemplatePreview={() => {
-              setTemplatePreview(null)
-              setTemplateFeedback('')
-            }}
-            copyVisibleTemplate={() => {
-              if (!templatePreview) return
-              copyText(
-                templatePreview.text,
-                'Template copied again.',
-                'Copy is blocked. Use Select text, then copy manually.',
-                { toast: false },
-              ).then((copied) => {
-                setTemplateFeedback(
-                  copied
-                    ? 'Template copied.'
-                    : 'Copy is blocked. Use Select text, then copy manually.',
-                )
-              })
-            }}
-          />
-        )}
+        {activeTab === 'today' &&
+          (!phone || (journalPage && !journalExtra)) && (
+            <TodayView
+              goBody={() => setJournalPage('body')}
+              page={phone ? journalPage : null}
+              back={() => setJournalPage('')}
+              attentionTarget={attentionTarget}
+              copyReport={copyReport}
+              copyTemplate={copyTemplate}
+              canGoForward={canGoForward}
+              days={days}
+              deleteEvent={deleteEvent}
+              deleteBowelEvent={deleteBowelEvent}
+              deleteBodyEvent={deleteBodyEvent}
+              deleteGlp1Dose={deleteGlp1Dose}
+              draft={draft}
+              editEvent={editEvent}
+              editingEvent={editingEvent}
+              exerciseNames={exerciseNames}
+              foodEntryOpen={foodEntryOpen}
+              flyNonce={flyNonce}
+              goToNextDay={goToNextDay}
+              goToPreviousDay={goToPreviousDay}
+              goToToday={goToToday}
+              bodyPickerMode={bodyPickerMode}
+              isViewingToday={isViewingToday}
+              logBowelEvent={logBowelEvent}
+              logBodyScoreEvent={logBodyScoreEvent}
+              logCravingEvent={logCravingEvent}
+              logEventFromDraft={logEventFromDraft}
+              logGlp1Dose={logGlp1Dose}
+              logGlp1SymptomEvent={logGlp1SymptomEvent}
+              logPcosContextEvent={logPcosContextEvent}
+              logWorkoutEvent={logWorkoutEvent}
+              logPantryItem={logPantryItem}
+              logSupplementPreset={logSupplementPreset}
+              openDuplicateEvent={openDuplicateEvent}
+              pantryItems={settings.pantryItems ?? []}
+              parserError={parserError}
+              setDraft={setDraft}
+              setEditingEvent={setEditingEvent}
+              setFoodEntryOpen={setFoodEntryOpen}
+              setParserError={setParserError}
+              settings={settings}
+              nutrients={nutrients}
+              selectVisibleTemplate={() => {
+                if (!templatePreviewRef.current) return
+                templatePreviewRef.current.focus()
+                templatePreviewRef.current.select()
+                setTemplateFeedback('Template text selected.')
+              }}
+              templateFeedback={templateFeedback}
+              templatePreview={templatePreview}
+              templatePreviewRef={templatePreviewRef}
+              today={today}
+              todayTotals={todayTotals}
+              updateCalorieGoalForDate={updateCalorieGoalForDate}
+              updateDay={updateDay}
+              updateFoodEventTime={updateFoodEventTime}
+              updateFoodEventSatiety={updateFoodEventSatiety}
+              updateFoodEventPcosContext={updateFoodEventPcosContext}
+              updateBowelEventTime={updateBowelEventTime}
+              updateBodyEventTime={updateBodyEventTime}
+              updateGlp1DoseTime={updateGlp1DoseTime}
+              updateMovementRecovery={updateMovementRecovery}
+              week={week}
+              setBodyPickerMode={setBodyPickerMode}
+              clearTemplatePreview={() => {
+                setTemplatePreview(null)
+                setTemplateFeedback('')
+              }}
+              copyVisibleTemplate={() => {
+                if (!templatePreview) return
+                copyText(
+                  templatePreview.text,
+                  'Template copied again.',
+                  'Copy is blocked. Use Select text, then copy manually.',
+                  { toast: false },
+                ).then((copied) => {
+                  setTemplateFeedback(
+                    copied
+                      ? 'Template copied.'
+                      : 'Copy is blocked. Use Select text, then copy manually.',
+                  )
+                })
+              }}
+            />
+          )}
         {(activeTab === 'week' || activeTab === 'month') && (
           <>
             {phone && (
@@ -2585,6 +2627,7 @@ function Journal({ profile }) {
         )}
         {activeTab === 'health' && (
           <HealthView
+            onBack={() => setActiveTab('settings')}
             days={days}
             measurementDefinitions={settings.healthMeasurementDefinitions ?? []}
             onDeleteBodyComposition={deleteBodyComposition}
@@ -2621,11 +2664,7 @@ function Journal({ profile }) {
                 {phone ? 'Movement & body' : 'Movement & body notes ↗'}
               </button>
             </div>
-            <details className="private-pool-note" open={!phone}>
-              <summary>
-                <Art name="backup" />
-                Storage and exports
-              </summary>
+            <StoragePanel phone={phone}>
               <h3>
                 <Art name="backup" />
                 Your notes, in safe keeping
@@ -2645,7 +2684,7 @@ function Journal({ profile }) {
                   Earlier recovery copies
                 </button>
               </div>
-            </details>
+            </StoragePanel>
           </section>
         )}
         {activeTab === 'settings' && (
@@ -2717,6 +2756,9 @@ function CalorieStreamBar({ totals = {} }) {
 }
 
 function TodayView({
+  page,
+  back,
+  goBody,
   attentionTarget,
   copyReport,
   copyTemplate,
@@ -2796,9 +2838,11 @@ function TodayView({
   const colaStretch = settings.colaStretch?.enabled
     ? buildColaStretch(days, today.date, settings)
     : null
+  const [bodyTab, setBodyTab] = useState('bowel')
+  const [timelineTab, setTimelineTab] = useState('all')
   const [homeSectionsOpen, setHomeSectionsOpen] = useState({
     bank: false,
-    body: Boolean(bodyPickerMode),
+    body: Boolean(bodyPickerMode) || page === 'body',
     nutrients: false,
     timeline: false,
   })
@@ -2842,6 +2886,10 @@ function TodayView({
   }, [attentionKind, attentionTarget, templatePreviewRef])
 
   const toggleHomeSection = (section) => {
+    if (page) {
+      back()
+      return
+    }
     setHomeSectionsOpen((previous) => ({
       ...previous,
       [section]: !previous[section],
@@ -2859,435 +2907,513 @@ function TodayView({
   }
 
   return (
-    <div className="screen-grid today-grid">
-      <section
-        className={`focus-panel hero-panel ${
-          colaStretch ? 'has-cola-tracker' : ''
-        }`}
-      >
-        <div className="hero-copy">
-          <div className="day-nav-row">
-            <button
-              aria-label="Previous day"
-              className="date-arrow"
-              onClick={goToPreviousDay}
-              type="button"
-            >
-              {'<'}
-            </button>
-            <p className="eyebrow">
-              {isViewingToday ? 'Today' : 'Selected day'}
-            </p>
-            {!isViewingToday && (
-              <button className="today-jump" onClick={goToToday} type="button">
-                Today
-              </button>
-            )}
-            {canGoForward && (
+    <div className="screen-grid today-grid" data-journal={page}>
+      {(!page || page === 'plan') && (
+        <section
+          className={`focus-panel hero-panel ${
+            colaStretch ? 'has-cola-tracker' : ''
+          }`}
+        >
+          <div className="hero-copy">
+            <div className="day-nav-row">
               <button
-                aria-label="Next day"
+                aria-label="Previous day"
                 className="date-arrow"
-                onClick={goToNextDay}
+                onClick={goToPreviousDay}
                 type="button"
               >
-                {'>'}
+                {'<'}
               </button>
-            )}
-          </div>
-          <h2>{formatDate(today.date, { year: 'numeric' })}</h2>
-          <div className="mini-form">
-            <label>
-              <span>Energy plan</span>
-              <input
-                inputMode="numeric"
-                min="0"
-                onChange={(event) =>
-                  updateCalorieGoalForDate(today.date, event.target.value)
-                }
-                type="number"
-                value={today.calorieTarget}
-              />
-            </label>
-          </div>
-        </div>
-        {colaStretch && (
-          <details className="optional-tracker">
-            <summary>Your optional cola tracker</summary>
-            <ColaStretchCard stretch={colaStretch} />
-          </details>
-        )}
-        <div className="focus-rings">
-          <CycleMoon
-            day={today.cycleDay}
-            inferred={cycleHistory(days, today.date).at(today.date).day}
-            onChange={(value) =>
-              updateDay(today.date, (day) => ({
-                ...day,
-                cycleDay: value,
-              }))
-            }
-          />
-          <FocusRing
-            label="Protein"
-            target={proteinTarget}
-            unit="g"
-            value={todayTotals.nutrients.proteinG}
-          />
-          <FocusRing
-            label="Fibre"
-            target={fibreTarget}
-            unit="g"
-            value={todayTotals.nutrients.fibreG}
-          />
-        </div>
-      </section>
-
-      <PhoneReport art="water" label="Fluids, caffeine & alcohol">
-        <section className="visual-panel intake-panel">
-          <div className="intake-grid">
-            <IntakeMetric
-              actions={[250, 500, 750, -250]}
-              icon={<WaterGlass percent={waterPercent} />}
-              label="Fluids"
-              onAdjust={(amount) => adjustDailyMetric('waterMl', amount)}
-              value={`${formatAmount(todayTotals.waterMl)} / ${
-                settings.waterTargetMl
-              } ml`}
-            />
-            <IntakeMetric
-              icon={<CappuccinoIcon />}
-              label="Caffeine"
-              value={`${formatAmount(todayTotals.caffeineMg)} mg`}
-            />
-            <IntakeMetric
-              icon={<WineGlassIcon />}
-              label="Alcohol"
-              value={formatUnitCount(todayTotals.alcoholUnits)}
-            />
-          </div>
-        </section>
-      </PhoneReport>
-      <PhoneReport art="growth" label="Plant variety">
-        <section className="visual-panel plant-panel">
-          <div>
-            <p className="eyebrow">Plants</p>
-            <p className="quiet">
-              {isViewingToday
-                ? 'Current Mon-Sun week'
-                : 'Selected Mon-Sun week'}
-            </p>
-            <strong>
-              {formatAmount(todayTotals.plantServings, 1)} /{' '}
-              {settings.dailyPlantServingsTarget} servings
-            </strong>
-          </div>
-          <p className="quiet">
-            {week.uniquePlants.length} / {settings.weeklyUniquePlantsTarget}{' '}
-            unique this week
-          </p>
-          <PlantTreeMeter
-            plants={week.uniquePlants}
-            target={settings.weeklyUniquePlantsTarget}
-          />
-        </section>
-      </PhoneReport>
-      <details className="movement-disclosure wide-panel">
-        <summary>
-          <Art name="boots" />
-          Movement & recovery notes
-        </summary>
-        <MovementRecoveryPanel
-          date={today.date}
-          movement={today.movementRecovery}
-          onChange={(updates) => updateMovementRecovery(today.date, updates)}
-          onLogWorkout={() => setBodyPickerMode('workout')}
-        />
-      </details>
-
-      <HomeCollapsePanel
-        className="visual-panel bank-panel"
-        eyebrow="Context"
-        icon={<BankIcon />}
-        isOpen={homeSectionsOpen.bank}
-        onToggle={() => toggleHomeSection('bank')}
-        summary={weekBankLabel}
-        title="Energy context"
-      >
-        <strong>
-          Weekly plan: {weekBankLabel} / {formatAmount(week.weeklyBudget)} kcal
-        </strong>
-        <ProgressBar
-          target={week.weeklyBudget}
-          value={Math.max(0, weekRemaining)}
-          variant="bank"
-        />
-        <p className="quiet">
-          {isViewingToday ? 'Today' : 'Selected day'} energy context:{' '}
-          {formatAmount(caloriesConsumed)} / {calorieTarget} kcal -{' '}
-          {calorieBalanceText(caloriesConsumed, calorieTarget)}
-        </p>
-      </HomeCollapsePanel>
-
-      <HomeCollapsePanel
-        actions={
-          <button
-            className="icon-action"
-            onClick={() => setBodyPickerMode((mode) => (mode ? null : 'menu'))}
-            type="button"
-          >
-            <BodyIcon />
-            <span>Log</span>
-          </button>
-        }
-        className={`body-panel wide-panel ${
-          attentionKind === 'body' ? 'panel-arrival' : ''
-        }`}
-        eyebrow="Body events"
-        icon={<BodyIcon />}
-        isOpen={homeSectionsOpen.body}
-        onToggle={() => toggleHomeSection('body')}
-        panelRef={bodyPanelRef}
-        summary={`${todayBowelEvents.length + visibleTodayBodyEvents.length} logged`}
-        title="Body Event"
-      >
-        {settings.glp1?.enabled && (
-          <Glp1SupportCard
-            deleteGlp1Dose={deleteGlp1Dose}
-            doses={today.glp1Doses ?? []}
-            logGlp1Dose={logGlp1Dose}
-            proteinToday={todayTotals.nutrients.proteinG}
-            settings={settings}
-            updateGlp1DoseTime={updateGlp1DoseTime}
-          />
-        )}
-        {bodyPickerMode && (
-          <BodyEventPicker
-            currentDate={today.date}
-            customWorkoutTypes={settings.customWorkoutTypes ?? []}
-            exerciseNames={exerciseNames}
-            glp1Enabled={settings.glp1?.enabled}
-            pcosEnabled={settings.pcos?.enabled}
-            logBowelEvent={logBowelEvent}
-            logBodyScoreEvent={logBodyScoreEvent}
-            logCravingEvent={logCravingEvent}
-            logGlp1SymptomEvent={logGlp1SymptomEvent}
-            logPcosContextEvent={logPcosContextEvent}
-            logWorkoutEvent={logWorkoutEvent}
-            mode={bodyPickerMode}
-            setMode={setBodyPickerMode}
-          />
-        )}
-        <BowelTodayTimeline
-          deleteBowelEvent={deleteBowelEvent}
-          events={todayBowelEvents}
-          updateBowelEventTime={updateBowelEventTime}
-        />
-        <BodyEventTimeline
-          deleteBodyEvent={deleteBodyEvent}
-          events={visibleTodayBodyEvents}
-          updateBodyEventTime={updateBodyEventTime}
-        />
-      </HomeCollapsePanel>
-
-      <section
-        className={`entry-panel ${foodEntryOpen ? 'open' : 'collapsed'} ${
-          attentionKind === 'food' ? 'panel-arrival' : ''
-        }`}
-        ref={foodEntryRef}
-      >
-        <div className="section-heading food-entry-heading">
-          <button
-            aria-expanded={foodEntryOpen}
-            className="food-entry-title"
-            onClick={() => setFoodEntryOpen((open) => !open)}
-            type="button"
-          >
-            <MealIcon />
-            <span>
-              <span className="eyebrow">Log</span>
-              <h2>Advanced template import</h2>
-            </span>
-          </button>
-          {foodEntryOpen && (
-            <div className="button-row">
-              <button
-                className="food-entry-pantry-button"
-                onClick={() => setPantryPickerOpen((open) => !open)}
-                type="button"
-              >
-                <PantryIcon />
-                <span>Log from pantry</span>
-              </button>
-              <button onClick={() => copyTemplate('meal')} type="button">
-                Meal template
-              </button>
-              <button onClick={() => copyTemplate('supplement')} type="button">
-                Supplement
-              </button>
-            </div>
-          )}
-        </div>
-        {foodEntryOpen && (
-          <div className="food-entry-content">
-            {editingEvent && <p className="quiet">Editing loaded event</p>}
-            {pantryPickerOpen && (
-              <PantryQuickPicker
-                logPantryItem={(item) => {
-                  logPantryItem(item)
-                  setPantryPickerOpen(false)
-                }}
-                nutrients={nutrients}
-                onClose={() => setPantryPickerOpen(false)}
-                pantryItems={pantryItems}
-              />
-            )}
-            {templatePreview && (
-              <div className="template-preview">
-                <div className="section-heading">
-                  <div>
-                    <p className="eyebrow">Template ready</p>
-                    <h3>{templatePreview.title}</h3>
-                  </div>
-                  <div className="button-row">
-                    <button
-                      className="template-copy-button"
-                      onClick={copyVisibleTemplate}
-                      type="button"
-                    >
-                      Copy again
-                    </button>
-                    <button onClick={selectVisibleTemplate} type="button">
-                      Select text
-                    </button>
-                    <button onClick={clearTemplatePreview} type="button">
-                      Hide
-                    </button>
-                  </div>
-                </div>
-                <p className="template-preview-guide">
-                  Send this prompt to your nutrition chat. Paste back only the
-                  returned WELLFED_EVENT_V1 block into Food Event below.
-                </p>
-                <div className="template-flow-hint" aria-hidden="true">
-                  <span>Prompt to send</span>
-                  <span>Returned block to paste back</span>
-                </div>
-                {templateFeedback && (
-                  <p className="template-feedback" aria-live="polite">
-                    {templateFeedback}
-                  </p>
-                )}
-                <textarea
-                  aria-label="Visible WellFed template"
-                  readOnly
-                  ref={templatePreviewRef}
-                  value={templatePreview.text}
-                />
-              </div>
-            )}
-            <textarea
-              aria-label="WellFed event template"
-              onChange={(event) => setDraft(event.target.value)}
-              placeholder="Paste a completed WELLFED_EVENT_V1 block here"
-              spellCheck="false"
-              value={draft}
-            />
-            {parserError && <pre className="error-box">{parserError}</pre>}
-            <div className="submit-row">
-              <button
-                className="primary-action"
-                onClick={logEventFromDraft}
-                type="button"
-              >
-                {editingEvent ? 'Update event' : 'Log event'}
-                {flyNonce > 0 && (
-                  <span className="flying-bite" key={flyNonce} />
-                )}
-              </button>
-              {editingEvent && (
+              <p className="eyebrow">
+                {isViewingToday ? 'Today' : 'Selected day'}
+              </p>
+              {!isViewingToday && (
                 <button
-                  onClick={() => {
-                    setEditingEvent(null)
-                    setDraft('')
-                    setParserError('')
-                    setFoodEntryOpen(false)
-                  }}
+                  className="today-jump"
+                  onClick={goToToday}
                   type="button"
                 >
-                  Cancel
+                  Today
+                </button>
+              )}
+              {canGoForward && (
+                <button
+                  aria-label="Next day"
+                  className="date-arrow"
+                  onClick={goToNextDay}
+                  type="button"
+                >
+                  {'>'}
                 </button>
               )}
             </div>
-            {settings.supplementPresets.length > 0 && (
-              <div className="preset-strip">
-                {settings.supplementPresets.map((preset) => (
-                  <button
-                    key={preset.id}
-                    onClick={() => logSupplementPreset(preset)}
-                    type="button"
-                  >
-                    {preset.name}
-                  </button>
-                ))}
+            <h2>{formatDate(today.date, { year: 'numeric' })}</h2>
+            <div className="mini-form">
+              <label>
+                <span>Energy plan</span>
+                <input
+                  inputMode="numeric"
+                  min="0"
+                  onChange={(event) =>
+                    updateCalorieGoalForDate(today.date, event.target.value)
+                  }
+                  type="number"
+                  value={today.calorieTarget}
+                />
+              </label>
+            </div>
+          </div>
+          {colaStretch && (
+            <details className="optional-tracker">
+              <summary>Your optional cola tracker</summary>
+              <ColaStretchCard stretch={colaStretch} />
+            </details>
+          )}
+          <div className="focus-rings">
+            <CycleMoon
+              day={today.cycleDay}
+              inferred={cycleHistory(days, today.date).at(today.date).day}
+              onChange={(value) =>
+                updateDay(today.date, (day) => ({
+                  ...day,
+                  cycleDay: value,
+                }))
+              }
+            />
+            <FocusRing
+              label="Protein"
+              target={proteinTarget}
+              unit="g"
+              value={todayTotals.nutrients.proteinG}
+            />
+            <FocusRing
+              label="Fibre"
+              target={fibreTarget}
+              unit="g"
+              value={todayTotals.nutrients.fibreG}
+            />
+          </div>
+        </section>
+      )}
+      {(!page || page === 'fluids') && (
+        <PhoneReport
+          direct={!!page}
+          art="water"
+          label="Fluids, caffeine & alcohol"
+        >
+          <section className="visual-panel intake-panel">
+            <div className="intake-grid">
+              <IntakeMetric
+                actions={[250, 500, 750, -250]}
+                icon={<WaterGlass percent={waterPercent} />}
+                label="Fluids"
+                onAdjust={(amount) => adjustDailyMetric('waterMl', amount)}
+                value={`${formatAmount(todayTotals.waterMl)} / ${
+                  settings.waterTargetMl
+                } ml`}
+              />
+              <IntakeMetric
+                icon={<CappuccinoIcon />}
+                label="Caffeine"
+                value={`${formatAmount(todayTotals.caffeineMg)} mg`}
+              />
+              <IntakeMetric
+                icon={<WineGlassIcon />}
+                label="Alcohol"
+                value={formatUnitCount(todayTotals.alcoholUnits)}
+              />
+            </div>
+          </section>
+        </PhoneReport>
+      )}
+      {(!page || page === 'plants') && (
+        <PhoneReport direct={!!page} art="growth" label="Plant variety">
+          <section className="visual-panel plant-panel">
+            <div>
+              <p className="eyebrow">Plants</p>
+              <p className="quiet">
+                {isViewingToday
+                  ? 'Current Mon-Sun week'
+                  : 'Selected Mon-Sun week'}
+              </p>
+              <strong>
+                {formatAmount(todayTotals.plantServings, 1)} /{' '}
+                {settings.dailyPlantServingsTarget} servings
+              </strong>
+            </div>
+            <p className="quiet">
+              {week.uniquePlants.length} / {settings.weeklyUniquePlantsTarget}{' '}
+              unique this week
+            </p>
+            <PlantTreeMeter
+              plants={week.uniquePlants}
+              target={settings.weeklyUniquePlantsTarget}
+            />
+          </section>
+        </PhoneReport>
+      )}
+      {(!page || page === 'movement') && (
+        <details className="movement-disclosure wide-panel" open={!!page}>
+          <summary>
+            <Art name="boots" />
+            Movement & recovery notes
+          </summary>
+          <MovementRecoveryPanel
+            date={today.date}
+            movement={today.movementRecovery}
+            onChange={(updates) => updateMovementRecovery(today.date, updates)}
+            onLogWorkout={() => {
+              if (page) goBody()
+              setBodyPickerMode('workout')
+            }}
+          />
+        </details>
+      )}
+      {(!page || page === 'bank') && (
+        <HomeCollapsePanel
+          className="visual-panel bank-panel"
+          eyebrow="Context"
+          icon={<BankIcon />}
+          isOpen={!!page || homeSectionsOpen.bank}
+          onToggle={() => toggleHomeSection('bank')}
+          summary={weekBankLabel}
+          title="Energy context"
+        >
+          <strong>
+            Weekly plan: {weekBankLabel} / {formatAmount(week.weeklyBudget)}{' '}
+            kcal
+          </strong>
+          <ProgressBar
+            target={week.weeklyBudget}
+            value={Math.max(0, weekRemaining)}
+            variant="bank"
+          />
+          <p className="quiet">
+            {isViewingToday ? 'Today' : 'Selected day'} energy context:{' '}
+            {formatAmount(caloriesConsumed)} / {calorieTarget} kcal -{' '}
+            {calorieBalanceText(caloriesConsumed, calorieTarget)}
+          </p>
+        </HomeCollapsePanel>
+      )}
+      {(!page || page === 'body') && (
+        <HomeCollapsePanel
+          actions={
+            <button
+              className="icon-action"
+              onClick={() =>
+                setBodyPickerMode((mode) => (mode ? null : 'menu'))
+              }
+              type="button"
+            >
+              <BodyIcon />
+              <span>Log</span>
+            </button>
+          }
+          className={`body-panel wide-panel ${
+            attentionKind === 'body' ? 'panel-arrival' : ''
+          }`}
+          eyebrow="Body events"
+          icon={<BodyIcon />}
+          isOpen={!!page || homeSectionsOpen.body}
+          onToggle={() => toggleHomeSection('body')}
+          panelRef={bodyPanelRef}
+          summary={`${todayBowelEvents.length + visibleTodayBodyEvents.length} logged`}
+          title="Body Event"
+        >
+          {page && !bodyPickerMode && (
+            <PhoneSections
+              label="Body records"
+              items={[
+                ['bowel', 'Digestion'],
+                ['body', 'Other notes'],
+                ...(settings.glp1?.enabled ? [['dose', 'Medication']] : []),
+              ]}
+              value={bodyTab}
+              onChange={setBodyTab}
+            />
+          )}
+          {(!page || (!bodyPickerMode && bodyTab === 'dose')) &&
+            settings.glp1?.enabled && (
+              <Glp1SupportCard
+                deleteGlp1Dose={deleteGlp1Dose}
+                doses={today.glp1Doses ?? []}
+                logGlp1Dose={logGlp1Dose}
+                proteinToday={todayTotals.nutrients.proteinG}
+                settings={settings}
+                updateGlp1DoseTime={updateGlp1DoseTime}
+              />
+            )}
+          {bodyPickerMode && (
+            <BodyEventPicker
+              currentDate={today.date}
+              customWorkoutTypes={settings.customWorkoutTypes ?? []}
+              exerciseNames={exerciseNames}
+              glp1Enabled={settings.glp1?.enabled}
+              pcosEnabled={settings.pcos?.enabled}
+              logBowelEvent={logBowelEvent}
+              logBodyScoreEvent={logBodyScoreEvent}
+              logCravingEvent={logCravingEvent}
+              logGlp1SymptomEvent={logGlp1SymptomEvent}
+              logPcosContextEvent={logPcosContextEvent}
+              logWorkoutEvent={logWorkoutEvent}
+              mode={bodyPickerMode}
+              setMode={setBodyPickerMode}
+            />
+          )}
+          {(!page || (!bodyPickerMode && bodyTab === 'bowel')) && (
+            <PagedList items={todayBowelEvents} size={2}>
+              {(items) => (
+                <BowelTodayTimeline
+                  deleteBowelEvent={deleteBowelEvent}
+                  events={items}
+                  updateBowelEventTime={updateBowelEventTime}
+                />
+              )}
+            </PagedList>
+          )}
+          {(!page || (!bodyPickerMode && bodyTab === 'body')) && (
+            <PagedList items={visibleTodayBodyEvents} size={2}>
+              {(items) => (
+                <BodyEventTimeline
+                  deleteBodyEvent={deleteBodyEvent}
+                  events={items}
+                  updateBodyEventTime={updateBodyEventTime}
+                />
+              )}
+            </PagedList>
+          )}
+        </HomeCollapsePanel>
+      )}
+      {(!page || page === 'import') && (
+        <section
+          className={`entry-panel ${foodEntryOpen ? 'open' : 'collapsed'} ${
+            attentionKind === 'food' ? 'panel-arrival' : ''
+          }`}
+          ref={foodEntryRef}
+        >
+          <div className="section-heading food-entry-heading">
+            <button
+              aria-expanded={foodEntryOpen}
+              className="food-entry-title"
+              onClick={() =>
+                page ? back() : setFoodEntryOpen((open) => !open)
+              }
+              type="button"
+            >
+              <MealIcon />
+              <span>
+                <span className="eyebrow">Log</span>
+                <h2>Advanced template import</h2>
+              </span>
+            </button>
+            {foodEntryOpen && (
+              <div className="button-row">
+                <button
+                  className="food-entry-pantry-button"
+                  onClick={() => setPantryPickerOpen((open) => !open)}
+                  type="button"
+                >
+                  <PantryIcon />
+                  <span>Log from pantry</span>
+                </button>
+                <button onClick={() => copyTemplate('meal')} type="button">
+                  Meal template
+                </button>
+                <button
+                  onClick={() => copyTemplate('supplement')}
+                  type="button"
+                >
+                  Supplement
+                </button>
               </div>
             )}
           </div>
-        )}
-      </section>
-
-      <HomeCollapsePanel
-        actions={
-          <button onClick={() => copyReport('daily')} type="button">
-            Generate daily
-          </button>
-        }
-        className="timeline-panel"
-        eyebrow="Timeline"
-        icon={<ClockIcon />}
-        isOpen={homeSectionsOpen.timeline}
-        onToggle={() => toggleHomeSection('timeline')}
-        summary={`${todayEvents.length + todayBowelEvents.length + visibleTodayBodyEvents.length} events`}
-        title="Timeline"
-      >
-        <DailyEventLedger
-          bodyEvents={visibleTodayBodyEvents}
-          bowelEvents={todayBowelEvents}
-          foodEvents={todayEvents}
-        />
-        <VineTimeline
-          deleteEvent={deleteEvent}
-          editEvent={editEvent}
-          events={todayEvents}
-          openDuplicateEvent={openDuplicateEvent}
-          pcosEnabled={settings.pcos?.enabled}
-          updateFoodEventPcosContext={updateFoodEventPcosContext}
-          updateFoodEventTime={updateFoodEventTime}
-          updateFoodEventSatiety={updateFoodEventSatiety}
-        />
-        {allEvents.length === 0 && (
-          <p className="empty-note">No food events yet. Start with one note.</p>
-        )}
-      </HomeCollapsePanel>
-
-      <HomeCollapsePanel
-        className="nutrient-panel"
-        eyebrow="Totals"
-        icon={<NutrientIcon />}
-        isOpen={homeSectionsOpen.nutrients}
-        onToggle={() => toggleHomeSection('nutrients')}
-        summary={`${formatAmount(todayTotals.nutrients.proteinG, 1)}g protein, ${formatAmount(todayTotals.nutrients.fibreG, 1)}g fibre`}
-        title="Nutrients"
-      >
-        <NutrientGroups
-          observed={todayTotals.observedNutrients}
-          foodTotals={todayTotals.foodNutrients}
-          nutrients={nutrients}
-          settings={settings}
-          supplementTotals={todayTotals.supplementNutrients}
-          targetOverrides={{ caloriesKcal: calorieTarget }}
-          totals={todayTotals.nutrients}
-        />
-      </HomeCollapsePanel>
+          {foodEntryOpen && (
+            <div className="food-entry-content">
+              {editingEvent && <p className="quiet">Editing loaded event</p>}
+              {pantryPickerOpen && (
+                <PantryQuickPicker
+                  logPantryItem={(item) => {
+                    logPantryItem(item)
+                    setPantryPickerOpen(false)
+                  }}
+                  nutrients={nutrients}
+                  onClose={() => setPantryPickerOpen(false)}
+                  pantryItems={pantryItems}
+                />
+              )}
+              {templatePreview && (
+                <div className="template-preview">
+                  <div className="section-heading">
+                    <div>
+                      <p className="eyebrow">Template ready</p>
+                      <h3>{templatePreview.title}</h3>
+                    </div>
+                    <div className="button-row">
+                      <button
+                        className="template-copy-button"
+                        onClick={copyVisibleTemplate}
+                        type="button"
+                      >
+                        Copy again
+                      </button>
+                      <button onClick={selectVisibleTemplate} type="button">
+                        Select text
+                      </button>
+                      <button onClick={clearTemplatePreview} type="button">
+                        Hide
+                      </button>
+                    </div>
+                  </div>
+                  <p className="template-preview-guide">
+                    Send this prompt to your nutrition chat. Paste back only the
+                    returned WELLFED_EVENT_V1 block into Food Event below.
+                  </p>
+                  <div className="template-flow-hint" aria-hidden="true">
+                    <span>Prompt to send</span>
+                    <span>Returned block to paste back</span>
+                  </div>
+                  {templateFeedback && (
+                    <p className="template-feedback" aria-live="polite">
+                      {templateFeedback}
+                    </p>
+                  )}
+                  <textarea
+                    aria-label="Visible WellFed template"
+                    readOnly
+                    ref={templatePreviewRef}
+                    value={templatePreview.text}
+                  />
+                </div>
+              )}
+              <textarea
+                aria-label="WellFed event template"
+                onChange={(event) => setDraft(event.target.value)}
+                placeholder="Paste a completed WELLFED_EVENT_V1 block here"
+                spellCheck="false"
+                value={draft}
+              />
+              {parserError && <pre className="error-box">{parserError}</pre>}
+              <div className="submit-row">
+                <button
+                  className="primary-action"
+                  onClick={logEventFromDraft}
+                  type="button"
+                >
+                  {editingEvent ? 'Update event' : 'Log event'}
+                  {flyNonce > 0 && (
+                    <span className="flying-bite" key={flyNonce} />
+                  )}
+                </button>
+                {editingEvent && (
+                  <button
+                    onClick={() => {
+                      setEditingEvent(null)
+                      setDraft('')
+                      setParserError('')
+                      setFoodEntryOpen(false)
+                      if (page) back()
+                    }}
+                    type="button"
+                  >
+                    Cancel
+                  </button>
+                )}
+              </div>
+              {settings.supplementPresets.length > 0 && (
+                <div className="preset-strip">
+                  {settings.supplementPresets.map((preset) => (
+                    <button
+                      key={preset.id}
+                      onClick={() => logSupplementPreset(preset)}
+                      type="button"
+                    >
+                      {preset.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+      {(!page || page === 'timeline') && (
+        <HomeCollapsePanel
+          actions={
+            <button onClick={() => copyReport('daily')} type="button">
+              Generate daily
+            </button>
+          }
+          className="timeline-panel"
+          eyebrow="Timeline"
+          icon={<ClockIcon />}
+          isOpen={!!page || homeSectionsOpen.timeline}
+          onToggle={() => toggleHomeSection('timeline')}
+          summary={`${todayEvents.length + todayBowelEvents.length + visibleTodayBodyEvents.length} events`}
+          title="Timeline"
+        >
+          {page && (
+            <PhoneSections
+              label="Timeline view"
+              items={[
+                ['all', 'All events'],
+                ['food', 'Edit food'],
+              ]}
+              value={timelineTab}
+              onChange={setTimelineTab}
+            />
+          )}
+          {(!page || timelineTab === 'all') && (
+            <DailyEventLedger
+              bodyEvents={visibleTodayBodyEvents}
+              bowelEvents={todayBowelEvents}
+              foodEvents={todayEvents}
+            />
+          )}
+          {(!page || timelineTab === 'food') && (
+            <PagedList items={todayEvents} size={1}>
+              {(items) => (
+                <VineTimeline
+                  deleteEvent={deleteEvent}
+                  editEvent={editEvent}
+                  events={items}
+                  openDuplicateEvent={openDuplicateEvent}
+                  pcosEnabled={settings.pcos?.enabled}
+                  updateFoodEventPcosContext={updateFoodEventPcosContext}
+                  updateFoodEventTime={updateFoodEventTime}
+                  updateFoodEventSatiety={updateFoodEventSatiety}
+                />
+              )}
+            </PagedList>
+          )}
+          {!page && allEvents.length === 0 && (
+            <p className="empty-note">
+              No food events yet. Start with one note.
+            </p>
+          )}
+        </HomeCollapsePanel>
+      )}
+      {(!page || page === 'nutrients') && (
+        <HomeCollapsePanel
+          className="nutrient-panel"
+          eyebrow="Totals"
+          icon={<NutrientIcon />}
+          isOpen={!!page || homeSectionsOpen.nutrients}
+          onToggle={() => toggleHomeSection('nutrients')}
+          summary={`${formatAmount(todayTotals.nutrients.proteinG, 1)}g protein, ${formatAmount(todayTotals.nutrients.fibreG, 1)}g fibre`}
+          title="Nutrients"
+        >
+          <NutrientGroups
+            observed={todayTotals.observedNutrients}
+            foodTotals={todayTotals.foodNutrients}
+            nutrients={nutrients}
+            settings={settings}
+            supplementTotals={todayTotals.supplementNutrients}
+            targetOverrides={{ caloriesKcal: calorieTarget }}
+            totals={todayTotals.nutrients}
+          />
+        </HomeCollapsePanel>
+      )}
     </div>
   )
 }
@@ -3350,17 +3476,19 @@ function HomeCollapsePanel({
   )
 }
 
-function PhoneReport({ children, art, label }) {
+function PhoneReport({ children, art, label, direct }) {
   const phone = usePhone()
-  if (!phone) return children
+  if (!phone || direct) return children
   return (
-    <details className="phone-report">
-      <summary>
-        <Art name={art} />
-        {label}
-      </summary>
-      {children}
-    </details>
+    <PocketTool title={label} art={art}>
+      {Array.isArray(children) ? (
+        <PagedList items={children} size={2}>
+          {(slice) => <div className="report-pair">{slice}</div>}
+        </PagedList>
+      ) : (
+        children
+      )}
+    </PocketTool>
   )
 }
 function WeekView({
@@ -3414,64 +3542,71 @@ function WeekView({
               Generate week
             </button>
           </div>
-          <div className="day-rhythm">
-            {week.daily.map((item) => {
-              const consumed = Number(item.totals.caloriesConsumed) || 0
-              const target = Number(item.calorieTarget) || 0
-              const isFutureDay = item.date > week.currentDate
-              const isTodayDay = item.date === week.currentDate
-              const hasFoodEvents = Boolean(item.day?.events?.length)
-              const balanceClass = isFutureDay
-                ? 'future'
-                : calorieBalanceClass(consumed, target)
-              const balanceText = isFutureDay
-                ? 'Not started'
-                : !hasFoodEvents && !isTodayDay
-                  ? 'No food logged'
-                  : calorieBalanceText(consumed, target)
-              const progressLabel = isFutureDay
-                ? 'Planned'
-                : isTodayDay
-                  ? 'Today so far'
-                  : 'Logged'
+          <PagedList items={week.daily} size={2}>
+            {(slice) => (
+              <div className="day-rhythm">
+                {slice.map((item) => {
+                  const consumed = Number(item.totals.caloriesConsumed) || 0
+                  const target = Number(item.calorieTarget) || 0
+                  const isFutureDay = item.date > week.currentDate
+                  const isTodayDay = item.date === week.currentDate
+                  const hasFoodEvents = Boolean(item.day?.events?.length)
+                  const balanceClass = isFutureDay
+                    ? 'future'
+                    : calorieBalanceClass(consumed, target)
+                  const balanceText = isFutureDay
+                    ? 'Not started'
+                    : !hasFoodEvents && !isTodayDay
+                      ? 'No food logged'
+                      : calorieBalanceText(consumed, target)
+                  const progressLabel = isFutureDay
+                    ? 'Planned'
+                    : isTodayDay
+                      ? 'Today so far'
+                      : 'Logged'
 
-              return (
-                <div
-                  className={`day-row ${balanceClass} ${
-                    isTodayDay ? 'today' : ''
-                  }`}
-                  key={item.date}
-                >
-                  <div>
-                    <strong>{item.weekday}</strong>
-                    <span>{formatDate(item.date, { weekday: null })}</span>
-                    <span className={`calorie-balance ${balanceClass}`}>
-                      {balanceText}
-                    </span>
-                  </div>
-                  <ProgressBar
-                    label={progressLabel}
-                    target={target || 1}
-                    unit=" kcal"
-                    value={isFutureDay ? 0 : consumed}
-                    variant={balanceClass === 'over' ? 'over-target' : ''}
-                  />
-                  <label>
-                    <input
-                      inputMode="numeric"
-                      min="0"
-                      onChange={(event) =>
-                        updateCalorieGoalForDate(item.date, event.target.value)
-                      }
-                      type="number"
-                      value={target}
-                    />
-                    energy plan
-                  </label>
-                </div>
-              )
-            })}
-          </div>
+                  return (
+                    <div
+                      className={`day-row ${balanceClass} ${
+                        isTodayDay ? 'today' : ''
+                      }`}
+                      key={item.date}
+                    >
+                      <div>
+                        <strong>{item.weekday}</strong>
+                        <span>{formatDate(item.date, { weekday: null })}</span>
+                        <span className={`calorie-balance ${balanceClass}`}>
+                          {balanceText}
+                        </span>
+                      </div>
+                      <ProgressBar
+                        label={progressLabel}
+                        target={target || 1}
+                        unit=" kcal"
+                        value={isFutureDay ? 0 : consumed}
+                        variant={balanceClass === 'over' ? 'over-target' : ''}
+                      />
+                      <label>
+                        <input
+                          inputMode="numeric"
+                          min="0"
+                          onChange={(event) =>
+                            updateCalorieGoalForDate(
+                              item.date,
+                              event.target.value,
+                            )
+                          }
+                          type="number"
+                          value={target}
+                        />
+                        energy plan
+                      </label>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </PagedList>
         </section>
       </PhoneReport>
       <PhoneReport label="Food & drink" art="meal">
@@ -3677,7 +3812,7 @@ function PantryView({
   const hasQuery = Boolean(normalizePantryText(query))
   const phone = usePhone()
   const [shelf, setShelf] = useState('recent')
-  const [limit, setLimit] = useState(6)
+  const [offset, setOffset] = useState(0)
   const recentItems = pantryItems.slice(0, 4)
   const recentIds = new Set(recentItems.map((item) => item.id))
   const frequentItems = [...pantryItems]
@@ -3700,7 +3835,12 @@ function PantryView({
           : [...pantryItems].sort(
               (a, b) => (b.timesLogged ?? 1) - (a.timesLogged ?? 1),
             )
-  const shown = phone ? available.slice(0, limit) : available
+  const pageSize = 3
+  const pages = Math.ceil(available.length / pageSize)
+  const index = Math.min(offset, Math.max(0, pages - 1))
+  const shown = phone
+    ? available.slice(index * pageSize, (index + 1) * pageSize)
+    : available
   return (
     <div className="screen-grid pantry-screen">
       <section className="pantry-panel wide-panel">
@@ -3726,7 +3866,7 @@ function PantryView({
             <input
               onChange={(event) => {
                 setQuery(event.target.value)
-                setLimit(6)
+                setOffset(0)
               }}
               placeholder="Coffee, oats, magnesium..."
               type="search"
@@ -3746,7 +3886,7 @@ function PantryView({
             value={shelf}
             onChange={(v) => {
               setShelf(v)
-              setLimit(6)
+              setOffset(0)
             }}
           />
         )}
@@ -3790,14 +3930,7 @@ function PantryView({
             />
           ))}
         </div>
-        {phone && shown.length < available.length && (
-          <button
-            className="more-pantry"
-            onClick={() => setLimit((n) => n + 6)}
-          >
-            Show more · {shown.length} of {available.length}
-          </button>
-        )}
+        {phone && <Pages page={index} total={pages} change={setOffset} />}
         {phone &&
           !hasQuery &&
           shelf === 'favourite' &&
@@ -3872,17 +4005,21 @@ function PantryQuickPicker({ logPantryItem, nutrients, onClose, pantryItems }) {
           />
         </label>
       )}
-      <div className="pantry-picker-grid">
-        {filteredItems.map((item) => (
-          <PantryItemCard
-            compact
-            item={item}
-            key={item.id}
-            logPantryItem={logPantryItem}
-            nutrients={nutrients}
-          />
-        ))}
-      </div>
+      <PagedList key={query} items={filteredItems} size={2}>
+        {(items) => (
+          <div className="pantry-picker-grid">
+            {items.map((item) => (
+              <PantryItemCard
+                compact
+                item={item}
+                key={item.id}
+                logPantryItem={logPantryItem}
+                nutrients={nutrients}
+              />
+            ))}
+          </div>
+        )}
+      </PagedList>
       {pantryItems.length === 0 && (
         <p className="empty-note">
           No pantry favourites yet. Saved meals and supplements will live here.
@@ -4013,6 +4150,28 @@ function SettingsAccordion({
 }) {
   const phone = usePhone()
   const [isOpen, setIsOpen] = useState(defaultOpen && !phone)
+  if (phone)
+    return (
+      <PocketTool
+        title={title}
+        actions={actions}
+        art={
+          {
+            'Nourishment anchors': 'basket',
+            'PCOS mode': 'moon4',
+            'GLP-1 support': 'health',
+            'Gentle trackers': 'chamomile',
+            'Energy rhythm': 'sunrise',
+            'Supplement presets': 'vitamins',
+            'Vitamins and minerals': 'citrus',
+            'Reference values': 'tools',
+            'Backup and restore': 'backup',
+          }[title] || 'journal'
+        }
+      >
+        <div className="settings-accordion-content">{children}</div>
+      </PocketTool>
+    )
 
   return (
     <section
@@ -4135,6 +4294,9 @@ function SettingsView({
     target: '',
     unit: 'mg',
   })
+  const phone = usePhone()
+  const [backupPage, setBackupPage] = useState('save')
+  const [refGroup, setRefGroup] = useState(0)
   const [restoreDraft, setRestoreDraft] = useState('')
   const grouped = NUTRIENT_GROUPS.map((group) => ({
     ...group,
@@ -4760,35 +4922,54 @@ function SettingsView({
         summary="Advanced reference values"
         title="Reference values"
       >
-        {grouped.map((group) => (
-          <div className="target-group" key={group.id}>
-            <h3>{group.label}</h3>
-            <div className="target-grid">
-              {group.nutrients.map((nutrient) => (
-                <label key={nutrient.id}>
-                  <span>
-                    {nutrient.label} ({nutrient.unit})
-                  </span>
-                  <input
-                    min="0"
-                    onChange={(event) =>
-                      updateSettings((previous) => ({
-                        ...previous,
-                        nutrientTargets: {
-                          ...previous.nutrientTargets,
-                          [nutrient.id]: Number(event.target.value) || 0,
-                        },
-                      }))
-                    }
-                    step="any"
-                    type="number"
-                    value={settings.nutrientTargets[nutrient.id]}
-                  />
-                </label>
-              ))}
+        {phone && (
+          <select
+            aria-label="Reference group"
+            value={refGroup}
+            onChange={(e) => setRefGroup(Number(e.target.value))}
+          >
+            {grouped.map((g, i) => (
+              <option value={i} key={g.id}>
+                {g.label}
+              </option>
+            ))}
+          </select>
+        )}
+        {(phone ? grouped.slice(refGroup, refGroup + 1) : grouped).map(
+          (group) => (
+            <div className="target-group" key={group.id}>
+              <h3>{group.label}</h3>
+              <PagedList items={group.nutrients} size={6}>
+                {(slice) => (
+                  <div className="target-grid">
+                    {slice.map((nutrient) => (
+                      <label key={nutrient.id}>
+                        <span>
+                          {nutrient.label} ({nutrient.unit})
+                        </span>
+                        <input
+                          min="0"
+                          onChange={(event) =>
+                            updateSettings((previous) => ({
+                              ...previous,
+                              nutrientTargets: {
+                                ...previous.nutrientTargets,
+                                [nutrient.id]: Number(event.target.value) || 0,
+                              },
+                            }))
+                          }
+                          step="any"
+                          type="number"
+                          value={settings.nutrientTargets[nutrient.id]}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </PagedList>
             </div>
-          </div>
-        ))}
+          ),
+        )}
       </SettingsAccordion>
 
       <SettingsAccordion
@@ -4797,7 +4978,22 @@ function SettingsView({
         summary="Move devices, undo restores, or export spreadsheets"
         title="Backup and restore"
       >
-        <div className="backup-safety-panel">
+        {phone && (
+          <PhoneSections
+            label="Backup actions"
+            value={backupPage}
+            onChange={setBackupPage}
+            items={[
+              ['save', 'Backup'],
+              ['restore', 'Restore'],
+              ...(backupPreview ? [['text', 'Text']] : []),
+            ]}
+          />
+        )}
+        <div
+          className="backup-safety-panel"
+          data-page={phone ? backupPage : undefined}
+        >
           <div className="backup-safety-copy">
             <h3>Full local backup</h3>
             <p>
@@ -5202,6 +5398,8 @@ function MechanicsChoiceGroup({ label, onChange, options, value }) {
 }
 
 function BristolPicker({ logBowelEvent, onClose }) {
+  const phone = usePhone()
+  const [step, setStep] = useState('details')
   const [selectedType, setSelectedType] = useState(null)
   const [strainScore, setStrainScore] = useState(0)
   const [painScore, setPainScore] = useState(0)
@@ -5240,7 +5438,13 @@ function BristolPicker({ logBowelEvent, onClose }) {
       <div className="bristol-picker bowel-detail-picker">
         <div className="picker-header">
           <strong>Evacuation details</strong>
-          <button onClick={() => setSelectedType(null)} type="button">
+          <button
+            onClick={() => {
+              setSelectedType(null)
+              setStep('details')
+            }}
+            type="button"
+          >
             Back
           </button>
         </div>
@@ -5251,7 +5455,18 @@ function BristolPicker({ logBowelEvent, onClose }) {
             <small>{selectedMeta.label}</small>
           </span>
         </div>
-        <div className="bowel-detail-form">
+        {phone && (
+          <select
+            aria-label="Bowel note section"
+            value={step}
+            onChange={(e) => setStep(e.target.value)}
+          >
+            <option value="details">Emptying, time & repeat trips</option>
+            <option value="scores">Strain, pain & notes</option>
+            {strainScore > 5 && <option value="mechanics">Mechanics</option>}
+          </select>
+        )}
+        <div className="bowel-detail-form" data-step={phone ? step : undefined}>
           <ScoreAllocator
             help="0 = no strain, 10 = extreme strain."
             label="Strain"
@@ -6529,6 +6744,7 @@ function DailyEventLedger({
   bowelEvents = [],
   foodEvents = [],
 }) {
+  const phone = usePhone()
   const items = [
     ...foodEvents.map((event) => ({ ...event, timelineType: 'food' })),
     ...bodyEvents.map((event) => ({ ...event, timelineType: 'body' })),
@@ -6569,28 +6785,40 @@ function DailyEventLedger({
   return (
     <div className="daily-event-ledger">
       <p className="eyebrow">Complete chronology</p>
-      <ol aria-label="All daily events in chronological order">
-        {items.map((event) => (
-          <li
-            className={`${event.timelineType} ${event.kind ?? event.type}`}
-            key={`${event.timelineType}-${event.id}`}
-          >
-            <time>{event.time}</time>
-            <span aria-hidden="true" className="ledger-dot" />
-            <div>
-              <strong>
-                {event.timelineType === 'food'
-                  ? event.name
-                  : event.timelineType === 'bowel'
-                    ? 'Body event'
-                    : bodyEventKindLabel(event.kind)}
-              </strong>
-              <small>{detail(event)}</small>
-              {event.notes && <small>{event.notes}</small>}
-            </div>
-          </li>
-        ))}
-      </ol>
+      <PagedList items={items} size={3}>
+        {(slice) => (
+          <ol aria-label="All daily events in chronological order">
+            {slice.map((event) => (
+              <li
+                className={`${event.timelineType} ${event.kind ?? event.type}`}
+                key={`${event.timelineType}-${event.id}`}
+              >
+                <time>{event.time}</time>
+                <span aria-hidden="true" className="ledger-dot" />
+                <div>
+                  <strong>
+                    {event.timelineType === 'food'
+                      ? event.name
+                      : event.timelineType === 'bowel'
+                        ? 'Body event'
+                        : bodyEventKindLabel(event.kind)}
+                  </strong>
+                  <small>{detail(event)}</small>
+                  {event.notes &&
+                    (phone ? (
+                      <details>
+                        <summary>Notes</summary>
+                        <small>{event.notes}</small>
+                      </details>
+                    ) : (
+                      <small>{event.notes}</small>
+                    ))}
+                </div>
+              </li>
+            ))}
+          </ol>
+        )}
+      </PagedList>
     </div>
   )
 }
@@ -6778,8 +7006,11 @@ function NutrientGroups({
               : nutrient.group === group.id,
           )
           .sort((a, b) => {
-            if (a.id === 'caloriesKcal') return 1
-            if (b.id === 'caloriesKcal') return -1
+            if (a.group !== b.group) return a.group === 'energy' ? 1 : -1
+            if (a.id === 'proteinG' || b.id === 'proteinG')
+              return a.id === 'proteinG' ? -1 : 1
+            if (a.id === 'fibreG' || b.id === 'fibreG')
+              return a.id === 'fibreG' ? -1 : 1
             return 0
           })
         const rowsWithValues = groupNutrients.filter(
@@ -6796,72 +7027,82 @@ function NutrientGroups({
                   : 'waiting for logs'}
               </span>
             </summary>
-            <div className="nutrient-bars">
-              {groupNutrients.map((nutrient) => {
-                const isObserved = observed
-                  ? Boolean(observed[nutrient.id])
-                  : totals?.[nutrient.id] != null
-                const foodValue = isObserved ? foodTotals[nutrient.id] : null
-                const supplementValue = isObserved
-                  ? supplementTotals[nutrient.id]
-                  : null
-                const totalValue = isObserved
-                  ? Number(totals?.[nutrient.id])
-                  : null
-                const target =
-                  targetOverrides[nutrient.id] ??
-                  settings.nutrientTargets[nutrient.id]
-                const hasTarget = Number(target) > 0
-                const isBreakdown = BREAKDOWN_NUTRIENT_IDS.has(nutrient.id)
-                const isZeroValue =
-                  totalValue === 0 &&
-                  Number(foodValue) === 0 &&
-                  Number(supplementValue) === 0
+            <PagedList items={groupNutrients} size={3}>
+              {(slice) => (
+                <div className="nutrient-bars">
+                  {slice.map((nutrient) => {
+                    const isObserved = observed
+                      ? Boolean(observed[nutrient.id])
+                      : totals?.[nutrient.id] != null
+                    const foodValue = isObserved
+                      ? foodTotals[nutrient.id]
+                      : null
+                    const supplementValue = isObserved
+                      ? supplementTotals[nutrient.id]
+                      : null
+                    const totalValue = isObserved
+                      ? Number(totals?.[nutrient.id])
+                      : null
+                    const target =
+                      targetOverrides[nutrient.id] ??
+                      settings.nutrientTargets[nutrient.id]
+                    const hasTarget = Number(target) > 0
+                    const isBreakdown = BREAKDOWN_NUTRIENT_IDS.has(nutrient.id)
+                    const isZeroValue =
+                      totalValue === 0 &&
+                      Number(foodValue) === 0 &&
+                      Number(supplementValue) === 0
 
-                return (
-                  <div
-                    className={[
-                      'nutrient-row',
-                      hasTarget ? '' : 'tracked-only',
-                      isBreakdown ? 'breakdown-detail' : '',
-                      isZeroValue ? 'zero-value' : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' ')}
-                    key={nutrient.id}
-                  >
-                    <ProgressBar
-                      label={nutrient.label}
-                      target={target}
-                      unit={nutrient.unit}
-                      value={totalValue}
-                      variant={[
-                        nutrient.focus ? 'focus' : '',
-                        !hasTarget ? 'tracked-only' : '',
-                        isBreakdown ? 'breakdown-detail' : '',
-                        hasTarget && totalValue > Number(target)
-                          ? 'over-target'
-                          : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' ')}
-                    />
-                    {nutrient.id === 'caloriesKcal' && (
-                      <CalorieStreamBar totals={totals} />
-                    )}
-                    <div className="nutrient-source-split">
-                      <span>
-                        Food {formatNutrientAmount(foodValue, nutrient.unit)}
-                      </span>
-                      <span>
-                        Supplements{' '}
-                        {formatNutrientAmount(supplementValue, nutrient.unit)}
-                      </span>
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
+                    return (
+                      <div
+                        className={[
+                          'nutrient-row',
+                          hasTarget ? '' : 'tracked-only',
+                          isBreakdown ? 'breakdown-detail' : '',
+                          isZeroValue ? 'zero-value' : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' ')}
+                        key={nutrient.id}
+                      >
+                        <ProgressBar
+                          label={nutrient.label}
+                          target={target}
+                          unit={nutrient.unit}
+                          value={totalValue}
+                          variant={[
+                            nutrient.focus ? 'focus' : '',
+                            !hasTarget ? 'tracked-only' : '',
+                            isBreakdown ? 'breakdown-detail' : '',
+                            hasTarget && totalValue > Number(target)
+                              ? 'over-target'
+                              : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' ')}
+                        />
+                        {nutrient.id === 'caloriesKcal' && (
+                          <CalorieStreamBar totals={totals} />
+                        )}
+                        <div className="nutrient-source-split">
+                          <span>
+                            Food{' '}
+                            {formatNutrientAmount(foodValue, nutrient.unit)}
+                          </span>
+                          <span>
+                            Supplements{' '}
+                            {formatNutrientAmount(
+                              supplementValue,
+                              nutrient.unit,
+                            )}
+                          </span>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </PagedList>
           </details>
         )
       })}
@@ -6922,3 +7163,13 @@ function PortionDialog({ item, onClose, onSave }) {
 }
 
 export default App
+
+function StoragePanel({ phone, children }) {
+  return phone ? (
+    <PocketTool title="Storage & exports" art="backup">
+      {children}
+    </PocketTool>
+  ) : (
+    <div className="private-pool-note">{children}</div>
+  )
+}

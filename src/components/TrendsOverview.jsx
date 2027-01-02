@@ -1,3 +1,4 @@
+import { PocketTool } from './Pocket'
 import Art from './Art'
 import { CyclePatterns } from './Cycle'
 import { useState } from 'react'
@@ -118,22 +119,34 @@ export default function TrendsOverview({
       {!phonePage && (
         <CyclePatterns days={days} settings={settings} date={date} />
       )}
-      <div className="trend-bottom">
-        <InsightNote insight={insight} />
-        <div className="analysis-explainer">
-          <p className="eyebrow">Your notes, made useful</p>
-          <h3>The full picture takes a little time.</h3>
-          <p>
-            Food, digestion, rest and feelings belong together. The analysis
-            bundle keeps their dates, sources and gaps intact, so a conversation
-            about your patterns starts with the right context.
-          </p>
-          <p>
-            It contains personal records. Download it when you want to review or
-            share it; nothing is sent to an AI service automatically.
-          </p>
+      <TrendDetails phone={phonePage}>
+        <div className="trend-bottom">
+          <InsightNote insight={insight} />
+          <div className="analysis-explainer">
+            <p className="eyebrow">Your notes, made useful</p>
+            <h3>The full picture takes a little time.</h3>
+            <p>
+              Food, digestion, rest and feelings belong together. The analysis
+              bundle keeps their dates, sources and gaps intact, so a
+              conversation about your patterns starts with the right context.
+            </p>
+            <p>
+              It contains personal records. Download it when you want to review
+              or share it; nothing is sent to an AI service automatically.
+            </p>
+          </div>
         </div>
-      </div>
+      </TrendDetails>
     </section>
+  )
+}
+
+function TrendDetails({ phone, children }) {
+  return phone ? (
+    <PocketTool title="Insights & analysis" art="chamomile">
+      {children}
+    </PocketTool>
+  ) : (
+    children
   )
 }

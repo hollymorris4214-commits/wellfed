@@ -1,3 +1,5 @@
+import { Pages } from './Pocket'
+import { usePhone } from '../utils/usePhone'
 import { useState, useMemo } from 'react'
 import {
   addDays,
@@ -38,6 +40,7 @@ function Forecast({ history, today }) {
 }
 
 export default function Cycle({ days, today, onChange, onTrends }) {
+  const phone = usePhone()
   const [selected, select] = useState(null)
   const [month, setMonth] = useState(today.slice(0, 7))
   const history = cycleHistory(days, today)
@@ -73,19 +76,30 @@ export default function Cycle({ days, today, onChange, onTrends }) {
           {day ? 'Cycle day ' + day : 'My cycle'}
           {period ? ' · ' + status : ''}
         </h3>
-        <Forecast history={history} today={today} />
+        {phone ? (
+          f && (
+            <p>
+              {f.to < today ? 'Past estimate' : 'Next estimate'} ·{' '}
+              {short(f.date)}
+            </p>
+          )
+        ) : (
+          <Forecast history={history} today={today} />
+        )}
       </div>
       <div className="cycle-actions">
-        <button
-          className="primary-action"
-          onClick={offerFlow ? open : () => onChange(today, { start: true })}
-        >
-          {period?.flow
-            ? 'Edit flow'
-            : offerFlow
-              ? 'Log flow'
-              : 'Period started'}
-        </button>
+        {!phone && (
+          <button
+            className="primary-action"
+            onClick={offerFlow ? open : () => onChange(today, { start: true })}
+          >
+            {period?.flow
+              ? 'Edit flow'
+              : offerFlow
+                ? 'Log flow'
+                : 'Period started'}
+          </button>
+        )}
         <button onClick={open}>Calendar</button>
         <button className="text-button" onClick={onTrends}>
           Patterns ↗
@@ -280,6 +294,8 @@ const measures = [
   ['Water (ml)', (d) => d.waterMl],
 ]
 export function CyclePatterns({ days, settings, date }) {
+  const phone = usePhone()
+  const [page, setPage] = useState(0)
   const groups = useMemo(
     () =>
       cycleGroups(
@@ -311,22 +327,31 @@ export function CyclePatterns({ days, settings, date }) {
               </tr>
             </thead>
             <tbody>
-              {measures.map(([label, read]) => (
-                <tr key={label}>
-                  <th scope="row">{label}</th>
-                  {groups.map(({ entries, label }) => {
-                    const { value, count } = observedMean(entries, read)
-                    return (
-                      <td key={label}>
-                        {value ?? '—'}
-                        {count > 0 && <small> {count}d</small>}
-                      </td>
-                    )
-                  })}
-                </tr>
-              ))}
+              {(phone ? measures.slice(page * 4, page * 4 + 4) : measures).map(
+                ([label, read]) => (
+                  <tr key={label}>
+                    <th scope="row">{label}</th>
+                    {groups.map(({ entries, label }) => {
+                      const { value, count } = observedMean(entries, read)
+                      return (
+                        <td key={label}>
+                          {value ?? '—'}
+                          {count > 0 && <small> {count}d</small>}
+                        </td>
+                      )
+                    })}
+                  </tr>
+                ),
+              )}
             </tbody>
           </table>
+          {phone && (
+            <Pages
+              page={page}
+              total={Math.ceil(measures.length / 4)}
+              change={setPage}
+            />
+          )}
           <p>
             Day 1 is a recorded start. Manual day numbers take precedence on
             other dates. Missing starts can stretch the last column. Gaps are
@@ -336,7 +361,7 @@ export function CyclePatterns({ days, settings, date }) {
         </>
       ) : (
         <p>
-          Mark a period start on Today or add a past one in Calendar. Your
+          Mark a period start on Home or add a past one in Calendar. Your
           existing mood, digestion, hunger, energy and food notes will line up
           here automatically.
         </p>

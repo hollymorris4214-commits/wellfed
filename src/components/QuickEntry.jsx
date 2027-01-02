@@ -1,3 +1,4 @@
+import { PagedList } from './Pocket'
 import { usePhone } from '../utils/usePhone'
 import Art from './Art'
 import { useContext, useState } from 'react'
@@ -27,7 +28,8 @@ export default function QuickEntry({
   onSaveCheckIn,
 }) {
   const phone = usePhone()
-  const NutritionGroup = phone ? 'details' : 'div'
+  const [notePage, setNotePage] = useState(false)
+  const [foodPage, setFoodPage] = useState('meal')
   const food = mode === 'food' || mode === 'supplement'
   const { current } = useContext(PortraitContext)
   const [name, setName] = useState(item?.name ?? '')
@@ -191,9 +193,42 @@ export default function QuickEntry({
           Close ×
         </button>
       </div>
-      <form onSubmit={submit}>
+      <form
+        data-food={phone && food ? foodPage : undefined}
+        onInvalid={(event) => {
+          setNotePage(false)
+          if (food) {
+            const el = event.target
+            setFoodPage(
+              el.closest('.nutrition-fold')
+                ? 'nutrition'
+                : el.closest('.more-nutrients')
+                  ? 'extra'
+                  : el.closest('.entry-details')
+                    ? 'context'
+                    : 'meal',
+            )
+            setError('Check the highlighted entry before saving.')
+          }
+        }}
+        onSubmit={submit}
+        data-note={phone && notePage}
+      >
         {food && (
           <>
+            {phone && (
+              <select
+                aria-label="Food entry section"
+                className="food-page"
+                value={foodPage}
+                onChange={(e) => setFoodPage(e.target.value)}
+              >
+                <option value="meal">Food, amount & time</option>
+                <option value="nutrition">Nutrition & source</option>
+                <option value="context">Plants, drinks & context</option>
+                <option value="extra">More nutrients</option>
+              </select>
+            )}
             <label className="entry-name">
               <span>Food or supplement</span>
               <input
@@ -239,11 +274,7 @@ export default function QuickEntry({
                 />
               </label>
             </div>
-            <NutritionGroup
-              className="nutrition-fold"
-              open={phone ? Boolean(item) : undefined}
-            >
-              {phone && <summary>Nutrition & source</summary>}
+            <div className="nutrition-fold">
               <p className="field-hint">
                 A name is enough to start. Numbers below are totals for this
                 whole amount, not per unit. Leave anything you don’t know blank.
@@ -290,8 +321,8 @@ export default function QuickEntry({
                   <option value="estimated">An estimate</option>
                 </select>
               </label>
-            </NutritionGroup>
-            <details className="entry-details">
+            </div>
+            <details className="entry-details" open={phone}>
               <summary>Plants, drinks, context & more nutrients</summary>
               <div className="form-row">
                 <label>
@@ -405,34 +436,38 @@ export default function QuickEntry({
                   />
                 </label>
               </div>
-              <div className="more-nutrients">
-                {nutrients
-                  .filter(
-                    (nutrient) =>
-                      !FOOD_FIELDS.some(([id]) => id === nutrient.id),
-                  )
-                  .map((nutrient) => (
-                    <label key={nutrient.id}>
-                      <span>
-                        {nutrient.label} <small>{nutrient.unit}</small>
-                      </span>
-                      <input
-                        type="number"
-                        inputMode="decimal"
-                        min="0"
-                        step="any"
-                        placeholder="Not known"
-                        value={values[nutrient.id] ?? ''}
-                        onChange={(event) =>
-                          setValues({
-                            ...values,
-                            [nutrient.id]: event.target.value,
-                          })
-                        }
-                      />
-                    </label>
-                  ))}
-              </div>
+              <PagedList
+                size={6}
+                items={nutrients.filter(
+                  (n) => !FOOD_FIELDS.some(([id]) => id === n.id),
+                )}
+              >
+                {(slice) => (
+                  <div className="more-nutrients">
+                    {slice.map((nutrient) => (
+                      <label key={nutrient.id}>
+                        <span>
+                          {nutrient.label} <small>{nutrient.unit}</small>
+                        </span>
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          min="0"
+                          step="any"
+                          placeholder="Not known"
+                          value={values[nutrient.id] ?? ''}
+                          onChange={(event) =>
+                            setValues({
+                              ...values,
+                              [nutrient.id]: event.target.value,
+                            })
+                          }
+                        />
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </PagedList>
             </details>
           </>
         )}
@@ -625,7 +660,7 @@ export default function QuickEntry({
           </>
         )}
         {mode !== 'water' && (
-          <label>
+          <label className="optional-entry-note">
             <span>
               {mode === 'checkin'
                 ? 'Anything on your mind?'
@@ -651,6 +686,11 @@ export default function QuickEntry({
           </p>
         )}
         <div className="dialog-footer">
+          {phone && mode !== 'water' && (
+            <button type="button" onClick={() => setNotePage(!notePage)}>
+              {notePage ? '‹ Entry' : notes ? 'Edit note' : '+ Note'}
+            </button>
+          )}
           <span>
             {food
               ? 'Blank means unknown, never zero.'

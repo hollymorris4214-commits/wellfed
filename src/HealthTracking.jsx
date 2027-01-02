@@ -1,3 +1,5 @@
+import {usePhone} from './utils/usePhone'
+import {Pages,PagedList} from './components/Pocket'
 import Art from './components/Art'
 import { useState } from 'react'
 import {
@@ -100,6 +102,10 @@ function MiniTrendChart({ digits = 1, label, points = [], unit = '' }) {
 }
 
 export function MovementRecoveryPanel({ date, movement, onChange, onLogWorkout }) {
+  const phone=usePhone()
+  const [page,setPage]=useState(0)
+  const fields=MOVEMENT_RECOVERY_METRICS.filter(metric=>metric.id!=='tdeeKcal')
+  const pages=Math.ceil((fields.length+1)/4)
   const values = normaliseMovementRecovery(movement)
   const derivedTdee = getDerivedTdee(values)
   const tdeeValue = getMovementMetricValue(values, 'tdeeKcal')
@@ -120,7 +126,7 @@ export function MovementRecoveryPanel({ date, movement, onChange, onLogWorkout }
         </div>
       </div>
       <div className="movement-metric-grid">
-        {MOVEMENT_RECOVERY_METRICS.filter((metric) => metric.id !== 'tdeeKcal').map(
+        {(phone?fields.slice(page*4,page*4+4):fields).map(
           (metric) => (
             <label className="metric-entry" key={metric.id}>
               <span>{metric.label}</span>
@@ -143,7 +149,7 @@ export function MovementRecoveryPanel({ date, movement, onChange, onLogWorkout }
             </label>
           ),
         )}
-        <label className="metric-entry tdee-entry">
+        {(!phone||page===pages-1)&&<label className="metric-entry tdee-entry">
           <span>Total daily energy expenditure</span>
           <span className="metric-input-wrap">
             <input
@@ -177,8 +183,8 @@ export function MovementRecoveryPanel({ date, movement, onChange, onLogWorkout }
               Use calculated {formatValue(derivedTdee, 0)} kcal
             </button>
           )}
-        </label>
-      </div>
+        </label>}
+      </div>{phone&&<Pages page={page} total={pages} change={setPage}/>}
       <p className="data-caveat">
         Tracked values for pattern-finding. Wearable calorie estimates are not
         treated as measured metabolism or targets.
@@ -725,19 +731,19 @@ function HealthCheckpointsSection({ days, definitions, onDelete, onSave }) {
         </div>
       )}
       <div className="health-entry-list">
-        {[...checkpoints].reverse().map((checkpoint) => (
+        <PagedList items={[...checkpoints].reverse()} size={1}>{items=>items.map((checkpoint) => (
           <article className="health-entry-card checkpoint-card" key={checkpoint.id}>
             <div><strong>{checkpoint.type}</strong><span>{formatDate(checkpoint.date, { year: 'numeric' })}</span><small>{checkpoint.provider || 'No provider supplied'}{checkpoint.notes ? ` · ${checkpoint.notes}` : ''}</small></div>
             <div className="measurement-chip-list">{(checkpoint.measurements ?? []).map((measurement) => <span key={measurement.id}>{measurement.name} {formatValue(measurement.value, 3)} {measurement.unit}</span>)}</div>
             <button className="text-action" onClick={() => onDelete(checkpoint)} type="button">Delete</button>
           </article>
-        ))}
+        ))}</PagedList>
       </div>
     </section>
   )
 }
 
-export function HealthView({
+export function HealthView({onBack,
   days,
   measurementDefinitions,
   onDeleteBodyComposition,
@@ -745,13 +751,16 @@ export function HealthView({
   onSaveBodyComposition,
   onSaveCheckpoint,
 }) {
-  return (
+  const phone=usePhone()
+ const [view,setView]=useState('body')
+ return (
     <div className="screen-grid health-grid">
+    {phone&&<div className="journal-back"><button onClick={onBack}>‹ More</button><button aria-pressed={view==='body'} onClick={()=>setView('body')}>Composition</button><button aria-pressed={view==='checks'} onClick={()=>setView('checks')}>Checkpoints</button></div>}
       <section className="focus-panel wide-panel health-intro">
         <div><p className="eyebrow">Health</p><h2>Composition &amp; checkpoints</h2><p>Daily movement stays with the daily journal. Slower-changing measurements live here, out of the way until useful.</p></div>
       </section>
-      <BodyCompositionSection days={days} onDelete={onDeleteBodyComposition} onSave={onSaveBodyComposition} />
-      <HealthCheckpointsSection days={days} definitions={measurementDefinitions} onDelete={onDeleteCheckpoint} onSave={onSaveCheckpoint} />
+      {(!phone||view==="body")&&<BodyCompositionSection days={days} onDelete={onDeleteBodyComposition} onSave={onSaveBodyComposition} />}
+      {(!phone||view==="checks")&&<HealthCheckpointsSection days={days} definitions={measurementDefinitions} onDelete={onDeleteCheckpoint} onSave={onSaveCheckpoint} />}
     </div>
   )
 }
